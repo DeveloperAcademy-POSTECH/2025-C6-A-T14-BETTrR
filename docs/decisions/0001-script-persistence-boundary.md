@@ -1,5 +1,8 @@
 # Script 복합 저장 경계
 
+기존 행의 갱신 정책은 [ADR 0008](0008-script-metadata-updates.md)로 대체되었다.
+이 기록의 복합 생성 정책은 계속 적용한다.
+
 ## 결정
 
 `Script`, `Sentence`, `Chunk` 생성은 `ScriptRepository.createScript(with:)`의 단일

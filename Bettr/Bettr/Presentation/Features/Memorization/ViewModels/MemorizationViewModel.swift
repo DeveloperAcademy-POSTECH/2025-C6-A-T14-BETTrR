@@ -4,7 +4,7 @@ import Foundation
 import AVFoundation
 
 @Observable
-final class MemorizationViewModel: TitleEditableViewModelProtocol {
+final class MemorizationViewModel {
     
     // MARK: - Properties
     
@@ -17,6 +17,11 @@ final class MemorizationViewModel: TitleEditableViewModelProtocol {
     var scriptData: ScriptData?
     var isLoadingScript: Bool = true
     var currentError: AppError? = nil
+    private(set) var currentTitle: String
+    private(set) var isSavingTitle = false
+    private(set) var failedTitleDraft: String?
+    var showsTitleSaveError = false
+    private var titleSaveRevision = 0
     
     // MARK: Grouped States (그룹화된 상태)
     var uiState = MemorizationUIState()
@@ -42,6 +47,12 @@ final class MemorizationViewModel: TitleEditableViewModelProtocol {
     /// `activeLoadID`가 일치하는 마지막 요청의 결과만 상태에 반영됩니다.
     private var loadTask: Task<Void, Never>?
     private var activeLoadID: UUID?
+
+    private enum Visit {
+        case unopened, pending, recorded
+    }
+
+    private var visit = Visit.unopened
     
     // MARK: - Initialization
     
@@ -61,6 +72,7 @@ final class MemorizationViewModel: TitleEditableViewModelProtocol {
     
     @MainActor
     func onAppear() {
+        if visit == .unopened { visit = .pending }
         startLoading()
     }
     
@@ -70,19 +82,26 @@ final class MemorizationViewModel: TitleEditableViewModelProtocol {
         audioService.stop()
     }
     
-    // MARK: - Protocol Conformance
-    
-    var currentTitle: String {
-        didSet {
-            handleTitleChange(oldValue: oldValue, newValue: currentTitle)
+    // MARK: - User Intents & UI Handlers
+
+    func saveTitle(_ title: String) async {
+        guard scriptData != nil, !isSavingTitle, !title.isEmpty, title != currentTitle else { return }
+        isSavingTitle = true
+        showsTitleSaveError = false
+        defer { isSavingTitle = false }
+
+        do {
+            try await scriptService.updateScriptTitle(scriptId: scriptId, newTitle: title)
+            titleSaveRevision += 1
+            currentTitle = title
+            scriptData?.title = title
+            failedTitleDraft = nil
+        } catch {
+            AppLog.database.error("스크립트 제목 저장 실패")
+            failedTitleDraft = title
+            showsTitleSaveError = true
         }
     }
-    
-    func updateLocalModelTitle(_ newTitle: String) {
-        self.scriptData?.title = newTitle
-    }
-    
-    // MARK: - User Intents & UI Handlers
     
     func endTitleEditing() {
         uiState.isTitleEditing = false
@@ -267,6 +286,7 @@ final class MemorizationViewModel: TitleEditableViewModelProtocol {
         
         for attempt in 0...maxRetries {
             do {
+                let titleRevisionAtFetch = titleSaveRevision
                 let fetchedData = try await scriptService.fetchScriptWithSentencesAndChunks(id: scriptId)
                 guard isActive() else { return }
                 
@@ -276,13 +296,17 @@ final class MemorizationViewModel: TitleEditableViewModelProtocol {
                     return SentenceData(sentence: sentence, chunks: chunkDataList)
                 }
                 
+                // 제목 커밋보다 먼저 시작한 조회가 저장된 제목을 덮지 않도록 합니다.
+                if titleRevisionAtFetch == titleSaveRevision {
+                    currentTitle = fetchedData.script.title
+                }
                 self.scriptData = ScriptData(
-                    title: fetchedData.script.title,
+                    title: currentTitle,
                     sentences: sentenceDataList
                 )
                 
-                self.currentTitle = fetchedData.script.title
                 currentError = nil
+                await recordVisitIfNeeded()
                 return
                 
             } catch let error as ScriptRepositoryError where error.isNotFoundError {
@@ -310,6 +334,16 @@ final class MemorizationViewModel: TitleEditableViewModelProtocol {
                 }
                 guard isActive() else { return }
             }
+        }
+    }
+
+    private func recordVisitIfNeeded() async {
+        guard visit == .pending else { return }
+        visit = .recorded
+        do {
+            try await scriptService.updateLastViewedAt(forScriptId: scriptId)
+        } catch {
+            AppLog.database.error("스크립트 최근 열람 시각 저장 실패")
         }
     }
 }

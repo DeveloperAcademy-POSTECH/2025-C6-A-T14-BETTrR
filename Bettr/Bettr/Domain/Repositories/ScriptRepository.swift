@@ -16,14 +16,6 @@ class ScriptRepository {
     // MARK: - Public Methods
 
     // MARK: Script
-    func save(script: Script) async throws -> Script {
-        return try await dbQueue.write { db in
-            var script = script
-            try script.save(db)
-            return script
-        }
-    }
-
     func createScript(with scriptData: ScriptData) async throws -> Script {
         try await dbQueue.write { db in
             var script = Script.from(scriptData, createdAt: Date())
@@ -58,11 +50,19 @@ class ScriptRepository {
     
     func updateScriptTitle(id: Int64, newTitle: String) async throws {
         try await dbQueue.write { db in
-            guard var script = try Script.fetchOne(db, key: id) else {
+            let updatedCount = try Script.filter(key: id).updateAll(db, Column("title").set(to: newTitle))
+            guard updatedCount == 1 else {
                 throw ScriptRepositoryError.notFound(message: "Script with ID \(id) not found.")
             }
-            script.title = newTitle
-            try script.update(db)
+        }
+    }
+
+    func updateLastViewedAt(id: Int64, viewedAt: Date) async throws {
+        try await dbQueue.write { db in
+            let updatedCount = try Script.filter(key: id).updateAll(db, Column("lastViewedAt").set(to: viewedAt))
+            guard updatedCount == 1 else {
+                throw ScriptRepositoryError.notFound(message: "Script with ID \(id) not found.")
+            }
         }
     }
 

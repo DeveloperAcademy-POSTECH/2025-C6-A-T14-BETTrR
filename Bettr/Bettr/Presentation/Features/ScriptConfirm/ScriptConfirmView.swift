@@ -116,9 +116,10 @@ struct ScriptConfirmView: View {
 
             ToolbarItem(placement: .principal) {
                 EditableTitle(
-                    title: $scriptTitle,
+                    title: scriptTitle,
                     showEditIcon: true,
-                    isEditing: $isTitleEditing
+                    isEditing: $isTitleEditing,
+                    onCommit: { scriptTitle = $0 }
                 )
                 .disabled(!viewModel.canEdit)
             }

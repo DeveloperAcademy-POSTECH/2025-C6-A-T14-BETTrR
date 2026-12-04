@@ -8,7 +8,7 @@
 import Foundation
 
 @Observable
-class FeedbackHistoryViewModel: TitleEditableViewModelProtocol{
+class FeedbackHistoryViewModel {
     
     // MARK: - Dependencies
     let scriptId: Int64
@@ -16,11 +16,7 @@ class FeedbackHistoryViewModel: TitleEditableViewModelProtocol{
     
     // MARK: - Properties
     var feedbackHistoryData: FeedbackHistoryModel?
-    var currentTitle: String = "Loading..." {
-        didSet {
-            handleTitleChange(oldValue: oldValue, newValue: currentTitle)
-        }
-    }
+    private(set) var currentTitle = "Loading..."
     var isLoading = true
     var currentError: AppError? = nil
     
@@ -32,12 +28,6 @@ class FeedbackHistoryViewModel: TitleEditableViewModelProtocol{
     ) {
         self.scriptId = scriptId
         self.scriptService = scriptService
-    }
-    
-    // MARK: - TitleEditableViewModelProtocol
-    
-    func updateLocalModelTitle(_ newTitle: String) {
-        self.feedbackHistoryData?.title = newTitle
     }
     
     // MARK: - View Actions

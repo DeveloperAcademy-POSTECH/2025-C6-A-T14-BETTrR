@@ -535,72 +535,64 @@ final class ScriptManagementServiceTests: XCTestCase {
 
     // MARK: - Script Update Tests
 
-    func test_updateLastViewedAt_whenScriptExists_thenUpdatesTimestamp() async throws {
-        // Given: Script가 존재할 때
-        let scriptData = ScriptData(
-            title: "Script to Update",
-            sentences: [
-                SentenceData(
-                    orderIndex: 0,
-                    englishText: "Sentence.",
-                    koreanText: "문장.",
-                    chunks: [ChunkData(orderIndex: 0, englishText: "Chunk", koreanText: "청크")]
-                )
-            ]
-        )
-        let createdScript = try await sut.createScript(scriptData: scriptData)
-        let initialLastViewedAt = createdScript.lastViewedAt
+    func test_updateLastViewedAt_whenTitleAlreadyChanged_thenUpdatesOnlyTimestamp() async throws {
+        let script = try await insertScriptForMetadataUpdate()
+        let scriptID = try XCTUnwrap(script.id)
+        try await sut.updateScriptTitle(scriptId: scriptID, newTitle: "Latest Title")
+        try await dbQueue.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER reject_unrelated_metadata_update
+                BEFORE UPDATE OF title, createdAt ON script
+                BEGIN
+                    SELECT RAISE(ABORT, 'viewing must change only lastViewedAt');
+                END
+                """)
+        }
 
-        // When: lastViewedAt을 갱신했을 때
-        try await Task.sleep(nanoseconds: 10_000_000) // 0.01초
-        try await sut.updateLastViewedAt(forScriptId: createdScript.id!)
+        try await sut.updateLastViewedAt(forScriptId: scriptID)
 
-        // Then: 타임스탬프가 업데이트되어야 함
-        let updatedScript = try await sut.fetchScript(id: createdScript.id!)
-        XCTAssertNotNil(updatedScript)
-        XCTAssertNotEqual(updatedScript?.lastViewedAt, initialLastViewedAt)
-        XCTAssertTrue(updatedScript!.lastViewedAt > initialLastViewedAt)
+        let fetched = try await sut.fetchScript(id: scriptID)
+        let updated = try XCTUnwrap(fetched)
+        XCTAssertGreaterThan(updated.lastViewedAt, script.lastViewedAt)
+        XCTAssertEqual(updated.title, "Latest Title")
+        XCTAssertEqual(updated.createdAt, script.createdAt)
     }
 
-    func test_updateLastViewedAt_whenScriptDoesNotExist_thenThrowsError() async throws {
-        // Given: 존재하지 않는 Script ID가 있을 때
-        let nonExistentId: Int64 = 9999
+    func test_updateLastViewedAt_afterDeletion_thenThrowsWithoutReinserting() async throws {
+        let script = try await insertScriptForMetadataUpdate()
+        let scriptID = try XCTUnwrap(script.id)
+        try await sut.deleteScript(id: scriptID)
 
-        // When-Then: 업데이트 시 notFound 오류가 발생해야 함
         do {
-            try await sut.updateLastViewedAt(forScriptId: nonExistentId)
+            try await sut.updateLastViewedAt(forScriptId: scriptID)
             XCTFail("Expected notFound error, but no error was thrown.")
         } catch {
-            XCTAssertEqual(
-                (error as? ScriptRepositoryError)?.errorDescription,
-                ScriptRepositoryError.notFound(message: "Script with ID \(nonExistentId) not found.").errorDescription
-            )
+            XCTAssertTrue((error as? ScriptRepositoryError)?.isNotFoundError == true)
         }
+        let fetched = try await sut.fetchScript(id: scriptID)
+        XCTAssertNil(fetched)
     }
     
-    func test_updateScriptTitle_whenScriptExists_thenUpdatesTitle() async throws {
-        // Given: Script가 존재할 때
-        let scriptData = ScriptData(
-            title: "Original Title",
-            sentences: [
-                SentenceData(
-                    orderIndex: 0,
-                    englishText: "Sentence.",
-                    koreanText: "문장.",
-                    chunks: [ChunkData(orderIndex: 0, englishText: "Chunk", koreanText: "청크")]
-                )
-            ]
-        )
-        let createdScript = try await sut.createScript(scriptData: scriptData)
-        let newTitle = "Updated Title"
-        
-        // When: Script 제목을 갱신했을 때
-        try await sut.updateScriptTitle(scriptId: createdScript.id!, newTitle: newTitle)
-        
-        // Then: 제목이 올바르게 업데이트되어야 함
-        let updatedScript = try await sut.fetchScript(id: createdScript.id!)
-        XCTAssertNotNil(updatedScript)
-        XCTAssertEqual(updatedScript?.title, newTitle)
+    func test_updateScriptTitle_whenScriptExists_thenUpdatesOnlyTitle() async throws {
+        let script = try await insertScriptForMetadataUpdate()
+        let scriptID = try XCTUnwrap(script.id)
+        try await dbQueue.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER reject_unrelated_metadata_update
+                BEFORE UPDATE OF lastViewedAt, createdAt ON script
+                BEGIN
+                    SELECT RAISE(ABORT, 'renaming must change only title');
+                END
+                """)
+        }
+
+        try await sut.updateScriptTitle(scriptId: scriptID, newTitle: "Updated Title")
+
+        let fetched = try await sut.fetchScript(id: scriptID)
+        let updated = try XCTUnwrap(fetched)
+        XCTAssertEqual(updated.title, "Updated Title")
+        XCTAssertEqual(updated.lastViewedAt, script.lastViewedAt)
+        XCTAssertEqual(updated.createdAt, script.createdAt)
     }
     
     func test_updateScriptTitle_whenScriptDoesNotExist_thenThrowsError() async throws {
@@ -852,6 +844,18 @@ final class ScriptManagementServiceTests: XCTestCase {
                 )
             )
             XCTAssertNoThrow(try db.checkForeignKeys())
+        }
+    }
+
+    private func insertScriptForMetadataUpdate() async throws -> Script {
+        try await dbQueue.write { db in
+            var script = Script(
+                title: "Original Title",
+                createdAt: Date(timeIntervalSince1970: 100),
+                lastViewedAt: Date(timeIntervalSince1970: 200)
+            )
+            try script.insert(db)
+            return script
         }
     }
 }
