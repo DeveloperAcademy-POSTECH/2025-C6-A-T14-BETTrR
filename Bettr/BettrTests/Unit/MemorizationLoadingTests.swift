@@ -117,5 +117,55 @@ final class MemorizationLoadingTests: XCTestCase {
         XCTAssertEqual(storage.fetchCount, 1)
         XCTAssertNotNil(model.currentError)
         XCTAssertFalse(model.isLoadingScript)
+        XCTAssertTrue(storage.submittedTitles.isEmpty)
+    }
+
+    func test_load_whenTitleChangesInStorage_thenDisplaysItWithoutWritingTitle() async {
+        model.onAppear()
+        await flush()
+        storage.complete(0, title: "Updated elsewhere", sentenceTexts: ["Hello."])
+        await flush()
+
+        XCTAssertEqual(model.currentTitle, "Updated elsewhere")
+        XCTAssertTrue(storage.submittedTitles.isEmpty)
+    }
+
+    func test_saveTitle_whenWriteFails_thenRetainsDraftAndRetriesSameTitle() async throws {
+        model.onAppear()
+        await flush()
+        storage.complete(0, title: "Title", sentenceTexts: ["Hello."])
+        await flush()
+
+        storage.titleSaveError = ScriptRepositoryError.databaseError(message: "temporary")
+        await model.saveTitle("New title")
+
+        XCTAssertEqual(model.currentTitle, "Title")
+        XCTAssertEqual(model.failedTitleDraft, "New title")
+        XCTAssertTrue(model.showsTitleSaveError)
+
+        storage.titleSaveError = nil
+        let draft = try XCTUnwrap(model.failedTitleDraft)
+        await model.saveTitle(draft)
+
+        XCTAssertEqual(storage.submittedTitles, ["New title", "New title"])
+        XCTAssertEqual(model.currentTitle, "New title")
+        XCTAssertEqual(model.scriptData?.title, "New title")
+        XCTAssertNil(model.failedTitleDraft)
+    }
+
+    func test_reloadStartedBeforeTitleCommit_thenKeepsSavedTitle() async {
+        model.onAppear()
+        await flush()
+        storage.complete(0, title: "Original", sentenceTexts: ["Hello."])
+        await flush()
+
+        model.startLoading()
+        await flush()
+        await model.saveTitle("Renamed")
+        storage.complete(1, title: "Original", sentenceTexts: ["Hello."])
+        await flush()
+
+        XCTAssertEqual(model.currentTitle, "Renamed")
+        XCTAssertEqual(model.scriptData?.title, "Renamed")
     }
 }

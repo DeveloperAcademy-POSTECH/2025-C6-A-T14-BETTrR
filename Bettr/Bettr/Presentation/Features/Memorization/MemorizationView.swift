@@ -30,6 +30,8 @@ struct MemorizationView: View {
     }
     
     var body: some View {
+        @Bindable var viewModel = viewModel
+
         ZStack {
             contentView
             
@@ -65,6 +67,14 @@ struct MemorizationView: View {
         .onDisappear {
             wordListViewModel.cancelLoading()
             viewModel.onDisappear()
+        }
+        .alert("제목을 저장하지 못했습니다", isPresented: $viewModel.showsTitleSaveError, presenting: viewModel.failedTitleDraft) { draft in
+            Button("다시 저장") {
+                Task { await viewModel.saveTitle(draft) }
+            }
+            Button("닫기", role: .cancel) {}
+        } message: { draft in
+            Text("입력한 제목 ‘\(draft)’을 다시 저장할 수 있습니다.")
         }
         .animation(.easeInOut, value: viewModel.uiState.showWordList)
         .animation(.easeOut(duration: 0.2), value: viewModel.uiState.toasterMessage)
