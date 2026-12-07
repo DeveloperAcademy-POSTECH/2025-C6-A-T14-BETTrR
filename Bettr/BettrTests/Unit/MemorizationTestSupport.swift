@@ -66,6 +66,9 @@ typealias FetchedMemorizationScript = (script: Script, sentences: [(sentence: Se
 @MainActor
 final class FakeMemorizationStorage: ScriptManagementServiceProtocol {
     private(set) var fetchCount = 0
+    private(set) var viewedScriptIDs: [Int64] = []
+    private(set) var submittedTitles: [String] = []
+    var titleSaveError: Error?
     private var pending: [Int: CheckedContinuation<FetchedMemorizationScript, Error>] = [:]
 
     func fetchScriptWithSentencesAndChunks(id: Int64) async throws -> FetchedMemorizationScript {
@@ -93,8 +96,13 @@ final class FakeMemorizationStorage: ScriptManagementServiceProtocol {
     func fetchScriptWithSentences(id: Int64) async throws -> (script: Script, sentences: [Sentence]) {
         fatalError("Unexpected read")
     }
-    func updateLastViewedAt(forScriptId scriptId: Int64) async throws { fatalError("Unexpected update") }
-    func updateScriptTitle(scriptId: Int64, newTitle: String) async throws {}
+    func updateLastViewedAt(forScriptId scriptId: Int64) async throws {
+        viewedScriptIDs.append(scriptId)
+    }
+    func updateScriptTitle(scriptId: Int64, newTitle: String) async throws {
+        submittedTitles.append(newTitle)
+        if let titleSaveError { throw titleSaveError }
+    }
     func fetchAllFeedbackSummaries() async throws -> [FeedbackSummary] { fatalError("Unexpected read") }
     func fetchFeedbackSummaries(forScriptId scriptId: Int64) async throws -> [FeedbackSummary] {
         fatalError("Unexpected read")

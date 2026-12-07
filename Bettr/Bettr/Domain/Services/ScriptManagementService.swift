@@ -1,6 +1,5 @@
 import BettrAI
 import Foundation
-import GRDB
 
 @MainActor
 class ScriptManagementService: ScriptManagementServiceProtocol {
@@ -55,11 +54,7 @@ class ScriptManagementService: ScriptManagementServiceProtocol {
 
     // MARK: - Script Update
     func updateLastViewedAt(forScriptId scriptId: Int64) async throws {
-        guard var script = try await scriptRepository.fetchScript(id: scriptId) else {
-            throw ScriptRepositoryError.notFound(message: "Script with ID \(scriptId) not found.")
-        }
-        script.markViewed(at: Date())
-        _ = try await scriptRepository.save(script: script)
+        try await scriptRepository.updateLastViewedAt(id: scriptId, viewedAt: Date())
     }
     
     func updateScriptTitle(scriptId: Int64, newTitle: String) async throws {

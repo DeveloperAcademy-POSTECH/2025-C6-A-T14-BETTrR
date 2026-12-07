@@ -23,10 +23,14 @@ struct MemorizationToolbar: ToolbarContent {
         // 타이틀
         ToolbarItem(placement: .principal) {
             EditableTitle(
-                title: $viewModel.currentTitle,
+                title: viewModel.currentTitle,
                 showEditIcon: showEditIcon,
-                isEditing: $viewModel.uiState.isTitleEditing
+                isEditing: $viewModel.uiState.isTitleEditing,
+                onCommit: { title in
+                    Task { await viewModel.saveTitle(title) }
+                }
             )
+            .disabled(viewModel.isLoadingScript || viewModel.currentError != nil || viewModel.isSavingTitle)
         }
         
         topToolbarItems

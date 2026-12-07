@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import XCTest
 @testable import Bettr
 
@@ -39,11 +40,12 @@ final class HomeListRegressionTests: XCTestCase {
         XCTAssertEqual(scripts.map(\.id), [remaining.id])
     }
 
-    private var repository: ScriptRepository!
+    private var dbQueue: DatabaseQueue!
 
     private func makeModel() throws -> HomeListModel {
         let database = try AppDatabase.makeInMemory()
-        repository = ScriptRepository(dbQueue: database.dbQueue)
+        dbQueue = database.dbQueue
+        let repository = ScriptRepository(dbQueue: dbQueue)
         let service = ScriptManagementService(scriptRepository: repository)
         return HomeListModel(scriptService: service)
     }
@@ -52,10 +54,14 @@ final class HomeListRegressionTests: XCTestCase {
         title: String,
         viewedAt: TimeInterval
     ) async throws -> Script {
-        try await repository.save(script: Script(
-            title: title,
-            createdAt: Date(timeIntervalSince1970: 0),
-            lastViewedAt: Date(timeIntervalSince1970: viewedAt)
-        ))
+        try await dbQueue.write { db in
+            var script = Script(
+                title: title,
+                createdAt: Date(timeIntervalSince1970: 0),
+                lastViewedAt: Date(timeIntervalSince1970: viewedAt)
+            )
+            try script.insert(db)
+            return script
+        }
     }
 }
