@@ -47,6 +47,12 @@ final class MemorizationViewModel {
     /// `activeLoadID`가 일치하는 마지막 요청의 결과만 상태에 반영됩니다.
     private var loadTask: Task<Void, Never>?
     private var activeLoadID: UUID?
+
+    private enum Visit {
+        case unopened, pending, recorded
+    }
+
+    private var visit = Visit.unopened
     
     // MARK: - Initialization
     
@@ -66,6 +72,7 @@ final class MemorizationViewModel {
     
     @MainActor
     func onAppear() {
+        if visit == .unopened { visit = .pending }
         startLoading()
     }
     
@@ -299,6 +306,7 @@ final class MemorizationViewModel {
                 )
                 
                 currentError = nil
+                await recordVisitIfNeeded()
                 return
                 
             } catch let error as ScriptRepositoryError where error.isNotFoundError {
@@ -326,6 +334,16 @@ final class MemorizationViewModel {
                 }
                 guard isActive() else { return }
             }
+        }
+    }
+
+    private func recordVisitIfNeeded() async {
+        guard visit == .pending else { return }
+        visit = .recorded
+        do {
+            try await scriptService.updateLastViewedAt(forScriptId: scriptId)
+        } catch {
+            AppLog.database.error("스크립트 최근 열람 시각 저장 실패")
         }
     }
 }

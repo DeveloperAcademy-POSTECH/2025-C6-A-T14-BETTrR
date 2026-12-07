@@ -117,6 +117,7 @@ final class MemorizationLoadingTests: XCTestCase {
         XCTAssertEqual(storage.fetchCount, 1)
         XCTAssertNotNil(model.currentError)
         XCTAssertFalse(model.isLoadingScript)
+        XCTAssertTrue(storage.viewedScriptIDs.isEmpty)
         XCTAssertTrue(storage.submittedTitles.isEmpty)
     }
 
@@ -128,6 +129,35 @@ final class MemorizationLoadingTests: XCTestCase {
 
         XCTAssertEqual(model.currentTitle, "Updated elsewhere")
         XCTAssertTrue(storage.submittedTitles.isEmpty)
+    }
+
+    func test_reloadAndReturnToSameScreen_thenRecordsOnlyOneVisit() async {
+        model.onAppear()
+        await flush()
+        storage.complete(0, title: "Title", sentenceTexts: ["Hello."])
+        await flush()
+
+        model.startLoading()
+        await flush()
+        storage.complete(1, title: "Title", sentenceTexts: ["Hello."])
+        await flush()
+
+        model.onDisappear()
+        model.onAppear()
+        await flush()
+        storage.complete(2, title: "Title", sentenceTexts: ["Hello."])
+        await flush()
+
+        XCTAssertEqual(storage.viewedScriptIDs, [1])
+    }
+
+    func test_startLoadingWithoutOpeningScreen_thenDoesNotRecordVisit() async {
+        model.startLoading()
+        await flush()
+        storage.complete(0, title: "Title", sentenceTexts: ["Hello."])
+        await flush()
+
+        XCTAssertTrue(storage.viewedScriptIDs.isEmpty)
     }
 
     func test_saveTitle_whenWriteFails_thenRetainsDraftAndRetriesSameTitle() async throws {
