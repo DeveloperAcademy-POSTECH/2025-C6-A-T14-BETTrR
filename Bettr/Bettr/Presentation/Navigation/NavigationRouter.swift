@@ -9,6 +9,9 @@ import SwiftUI
 
 @Observable
 class NavigationRouter {
+    // iOS 26.2에서 중첩된 MainActor 객체를 동기 해제할 때의 런타임 오류를 우회합니다.
+    nonisolated deinit {}
+
     /// 네비게이션 경로를 저장하는 변수
     var path = NavigationPath()
     
