@@ -8,11 +8,13 @@ import SwiftUI
 
 struct MemorizationView: View {
     @Environment(NavigationRouter.self) private var router
+    @Environment(AccountSession.self) private var accountSession
     
     @State var viewModel: MemorizationViewModel
     @State var wordListViewModel: WordListViewModel
     @State private var modalRouter = NavigationRouter()
     @State private var wordLoadRequest = 0
+    @State private var invalidationID: UUID?
     
     private let makeFeedbackHistory: @MainActor () -> FeedbackHistoryView
 
@@ -60,15 +62,28 @@ struct MemorizationView: View {
                 .environment(modalRouter)
         }
         .onAppear {
+            if invalidationID == nil {
+                invalidationID = accountSession.onInvalidation {
+                    wordListViewModel.cancelLoading()
+                    viewModel.onDisappear()
+                    viewModel.uiState.showFeedbackModal = false
+                    modalRouter.reset()
+                }
+            }
+            guard accountSession.isActive else { return }
             viewModel.onAppear()
             if viewModel.scriptWasDeleted { router.reset() }
         }
         .task(id: wordLoadRequest) {
-            await wordListViewModel.loadWords()
+            if accountSession.isActive { await wordListViewModel.loadWords() }
         }
         .onDisappear {
             wordListViewModel.cancelLoading()
             viewModel.onDisappear(keepObserving: viewModel.uiState.showFeedbackModal)
+            if !viewModel.uiState.showFeedbackModal {
+                accountSession.removeInvalidation(invalidationID)
+                invalidationID = nil
+            }
         }
         .onChange(of: viewModel.scriptWasDeleted) { _, deleted in
             guard deleted else { return }

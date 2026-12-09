@@ -8,11 +8,4 @@ enum AppLaunchContext {
             || environment["XCTestConfigurationFilePath"] != nil
             || environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
     }
-
-    static func makeComposition() throws -> AppComposition {
-        if usesIsolatedDependencies {
-            return try PreviewComposition.make()
-        }
-        return AppComposition.live()
-    }
 }

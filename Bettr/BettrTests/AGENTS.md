@@ -10,12 +10,13 @@
 | 계층 | 디렉터리 | 허용 의존성 | Firebase 설정 필요 | 실행 시점 |
 | --- | --- | --- | --- | --- |
 | Unit | `Unit/` | 없음 (메모리 내 순수 로직) | 없음 | 모든 PR, 로컬 `Cmd+U` |
-| DatabaseIntegration | `DatabaseIntegration/` | in-memory GRDB만 | 없음 | 모든 PR, 로컬 `Cmd+U` |
+| DatabaseIntegration | `DatabaseIntegration/` | 격리된 GRDB (디스크 복구 테스트는 임시 디렉터리) | 없음 | 모든 PR, 로컬 `Cmd+U` |
 | GeminiContract | `GeminiContract/` | 실제 네트워크, Firebase, 과금 | 필요 | 명시적 선택 시에만 |
 
 - 메모리 안에서 입력과 출력만 검증하는 순수 로직 테스트는 `Unit/`에 둡니다.
 - in-memory `GRDB DatabaseQueue()`를 사용하는 테스트는 `DatabaseIntegration/`에
-  둡니다.
+  둡니다. 디스크 열기·백업·복구는 각 테스트의 고유한 임시 디렉터리에서만
+  검증하며 운영 저장소에 접근하지 않습니다.
 - 실제 Gemini 요청을 보내는 테스트는 `GeminiContract/`에 둡니다. 이런 테스트를
   Unit이나 DatabaseIntegration에 추가하지 않습니다.
 

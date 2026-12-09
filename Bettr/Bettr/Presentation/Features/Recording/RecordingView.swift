@@ -10,9 +10,11 @@ import Lottie
 
 struct RecordingView: View {
     @Environment(NavigationRouter.self) private var modalRouter
+    @Environment(AccountSession.self) private var accountSession
     
     @State private var viewModel: RecordingViewModel
     @State private var showUnsavedDataAlert = false
+    @State private var invalidationID: UUID?
     
     private let scriptTitle: String
     
@@ -82,7 +84,12 @@ struct RecordingView: View {
             }
         }
         .onChange(of: viewModel.completion) { _, _ in showFeedbackResult() }
-        .onDisappear { viewModel.leave() }
+        .onAppear { invalidationID = accountSession.onInvalidation { viewModel.leave() } }
+        .onDisappear {
+            viewModel.leave()
+            accountSession.removeInvalidation(invalidationID)
+            invalidationID = nil
+        }
         .alert("인식된 영문 텍스트가 없습니다.", isPresented: failureBinding(.emptyTranscript)) {
             Button("확인") { }
         } message: {

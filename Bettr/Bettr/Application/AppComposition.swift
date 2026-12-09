@@ -33,8 +33,7 @@ final class AppComposition {
         self.pdfExtractor = pdfExtractor
     }
 
-    static func live() -> AppComposition {
-        let database = AppDatabase.shared
+    static func live(database: AppDatabase) -> AppComposition {
         let repository = ScriptRepository(dbQueue: database.dbQueue)
         let scriptService = ScriptManagementService(scriptRepository: repository)
         let adapter = FirebaseGeminiAdapter()
@@ -52,6 +51,10 @@ final class AppComposition {
             textRecognizer: TextRecognitionService(),
             pdfExtractor: PDFTextExtractor()
         )
+    }
+
+    func stop() {
+        audioService.stop()
     }
 
     func makeHomeListModel() -> HomeListModel {

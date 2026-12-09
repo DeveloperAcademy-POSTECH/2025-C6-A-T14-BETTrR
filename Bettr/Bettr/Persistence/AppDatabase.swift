@@ -8,27 +8,11 @@
 import Foundation
 import GRDB
 
-class AppDatabase {
+final class AppDatabase {
     let dbQueue: DatabaseQueue
 
     // iOS 26.2의 MainActor deinit 런타임 오류를 우회한다. (swiftlang/swift@29245e4)
     nonisolated deinit {}
-    
-    // 싱글톤 인스턴스
-    static let shared: AppDatabase = {
-        do {
-            let databasePath = defaultDatabasePath()
-            let dbQueue = try DatabaseQueue(path: databasePath)
-            let appDB = AppDatabase(dbQueue: dbQueue)
-            try AppDatabaseMigrator.migrate(dbQueue)
-            AppLog.database.debug("데이터베이스 초기화 완료")
-
-            return appDB
-        } catch {
-            AppLog.database.fault("데이터베이스 초기화 실패")
-            fatalError("Failed to initialize database")
-        }
-    }()
     
     // MARK: - Initialization
     
@@ -42,13 +26,76 @@ class AppDatabase {
         try AppDatabaseMigrator.migrate(dbQueue)
         return AppDatabase(dbQueue: dbQueue)
     }
-    
-    // MARK: - Helper Methods
-    
-    private static func defaultDatabasePath() -> String {
+
+    /// 기존 DB의 미완료 마이그레이션은 일관된 SQLite 백업을 남긴 뒤 실행합니다.
+    /// 실패 시 원본과 백업을 유지하며 명시적인 복원 후 재시도합니다.
+    static func openDisk(
+        at url: URL,
+        migrator: DatabaseMigrator = AppDatabaseMigrator.migrator
+    ) throws -> AppDatabase {
+        let existed = FileManager.default.fileExists(atPath: url.path)
+        let backup = backupURL(for: url)
+        // 백업이 남은 상태에서 원본이 손상됐거나 없어도 원본을 새로 만들지 않습니다.
+        guard !FileManager.default.fileExists(atPath: backup.path) else {
+            throw DiskDatabaseError.pendingRecovery
+        }
+        let queue = try DatabaseQueue(path: url.path)
+        let completed = try queue.read { db in
+            guard try !migrator.hasBeenSuperseded(db) else {
+                throw DiskDatabaseError.newerSchema
+            }
+            return try migrator.hasCompletedMigrations(db)
+        }
+        if existed && !completed {
+            try makeBackup(of: queue, at: backup)
+        }
+        try migrator.migrate(queue)
+        // 성공한 마이그레이션에만 임시 복구 지점을 정리합니다. 실패하면 보존합니다.
+        if FileManager.default.fileExists(atPath: backup.path) {
+            try FileManager.default.removeItem(at: backup)
+        }
+        return AppDatabase(dbQueue: queue)
+    }
+
+    /// 활성 연결이 모두 해제된 상태에서만 호출합니다. SQLite backup은 WAL도 포함합니다.
+    static func restoreBackup(at url: URL) throws {
+        let backup = backupURL(for: url)
+        guard FileManager.default.fileExists(atPath: backup.path) else {
+            throw DiskDatabaseError.noBackup
+        }
+        var configuration = Configuration()
+        configuration.readonly = true
+        let source = try DatabaseQueue(path: backup.path, configuration: configuration)
+        let destination = try DatabaseQueue(path: url.path)
+        try source.backup(to: destination)
+        try destination.close()
+        try source.close()
+        try FileManager.default.removeItem(at: backup)
+    }
+
+    static func backupURL(for url: URL) -> URL {
+        url.appendingPathExtension("pre-migration-backup")
+    }
+
+    private static func makeBackup(of queue: DatabaseQueue, at backup: URL) throws {
+        let temporary = backup.deletingLastPathComponent()
+            .appendingPathComponent(".\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let destination = try DatabaseQueue(path: temporary.path)
+        try queue.backup(to: destination)
+        try destination.close()
+        try FileManager.default.moveItem(at: temporary, to: backup)
+    }
+
+    static func defaultDatabaseURL() -> URL {
         let fileManager = FileManager.default
         let urls = fileManager.urls(for: .documentDirectory, in: .userDomainMask)
-        let documentsDirectory = urls[0]
-        return documentsDirectory.appendingPathComponent("app_database.sqlite").path
+        return urls[0].appendingPathComponent("app_database.sqlite")
     }
+}
+
+enum DiskDatabaseError: Error {
+    case newerSchema
+    case noBackup
+    case pendingRecovery
 }

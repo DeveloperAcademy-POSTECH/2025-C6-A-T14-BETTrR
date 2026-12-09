@@ -25,20 +25,14 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 @main
 struct BettrApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    
-    private let composition: AppComposition
-    
-    init() {
-        do {
-            composition = try AppLaunchContext.makeComposition()
-        } catch {
-            fatalError("Failed to initialize isolated app dependencies")
-        }
-    }
+    @State private var accounts = AccountSessionController(store: AccountStore(
+        legacyURL: AppDatabase.defaultDatabaseURL(),
+        defaults: .standard
+    ))
     
     var body: some Scene {
         WindowGroup {
-            ContentView(composition: composition)
+            AppRootView(accounts: accounts)
         }
     }
 }

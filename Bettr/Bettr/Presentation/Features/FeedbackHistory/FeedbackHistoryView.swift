@@ -11,9 +11,11 @@ import Charts
 struct FeedbackHistoryView: View {
     
     @Environment(NavigationRouter.self) private var modalRouter
+    @Environment(AccountSession.self) private var accountSession
     @Environment(\.dismiss) var modalDismiss
     
     @State var viewModel: FeedbackHistoryViewModel
+    @State private var invalidationID: UUID?
 
     private let makeRecording: @MainActor (Int64, String, [String]) -> RecordingView
     private let makeFeedbackResult: @MainActor (Int64, Bool) -> FeedbackResultView
@@ -67,10 +69,13 @@ struct FeedbackHistoryView: View {
             .navigationBarTitleDisplayMode(.inline)
             .cancelToolbar(isXmark: true)
             .onAppear {
-                viewModel.onAppear()
+                invalidationID = accountSession.onInvalidation { viewModel.onDisappear() }
+                if accountSession.isActive { viewModel.onAppear() }
             }
             .onDisappear {
                 viewModel.onDisappear()
+                accountSession.removeInvalidation(invalidationID)
+                invalidationID = nil
             }
             .navigationDestination(for: ModalRoute.self) { route in
                 navigationDestinationView(route)

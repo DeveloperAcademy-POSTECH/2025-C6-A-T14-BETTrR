@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import Bettr
 
@@ -7,6 +8,7 @@ final class RecordingViewModelTests: XCTestCase {
 
     func test_successfulRecordingEvaluatesSavesAndCompletesOnce() async throws {
         let f = Fixture()
+        defer { f.storage.finishPending() }
         f.model.toggleRecording()
 
         XCTAssertEqual(f.model.phase, .recording)
@@ -37,7 +39,7 @@ final class RecordingViewModelTests: XCTestCase {
         f.model.saveFeedback()
         XCTAssertEqual(f.model.phase, .saving)
         XCTAssertTrue(f.model.isLoading)
-        await flush()
+        guard await waitUntil({ f.storage.saves.count == 1 }) else { return }
         let save = try XCTUnwrap(f.storage.saves.first)
         XCTAssertEqual(save.scriptId, 9)
         XCTAssertEqual(save.accuracy, 1.0, accuracy: 1e-9)
@@ -49,7 +51,7 @@ final class RecordingViewModelTests: XCTestCase {
         XCTAssertEqual(f.model.phase, .saving, "저장 중 중복 저장·취소는 무시합니다")
 
         f.storage.succeed(0, id: 77)
-        await flush()
+        guard await waitUntil({ f.model.phase != .saving }) else { return }
         XCTAssertEqual(f.model.phase, .completed)
         XCTAssertEqual(f.model.completion, RecordingCompletion(summaryID: 77))
         XCTAssertEqual(f.model.consumeCompletion(), RecordingCompletion(summaryID: 77))
@@ -179,6 +181,7 @@ final class RecordingViewModelTests: XCTestCase {
 
     func test_recognitionErrorKeepsTextRecognizedSoFar() async {
         let f = Fixture()
+        defer { f.storage.finishPending() }
         f.model.toggleRecording()
         f.capture.emit(.partial("Hello world"))
         f.model.toggleRecording()
@@ -187,7 +190,7 @@ final class RecordingViewModelTests: XCTestCase {
         XCTAssertEqual(f.model.phase, .resultReady)
         XCTAssertEqual(f.model.transcript, "Hello world")
         f.model.saveFeedback()
-        await flush()
+        guard await waitUntil({ f.storage.saves.count == 1 }) else { return }
         XCTAssertEqual(f.storage.saves.count, 1)
     }
 
@@ -210,11 +213,12 @@ final class RecordingViewModelTests: XCTestCase {
 
     func test_confirmedSaveFailureKeepsResultAndRetrySavesAgain() async {
         let f = Fixture()
+        defer { f.storage.finishPending() }
         f.recordFinishedResult()
         f.model.saveFeedback()
-        await flush()
+        guard await waitUntil({ f.storage.saves.count == 1 }) else { return }
         f.storage.fail(0)
-        await flush()
+        guard await waitUntil({ f.model.phase != .saving }) else { return }
 
         XCTAssertEqual(f.model.phase, .failed(.saveFailed))
         XCTAssertNotNil(f.model.errorMessage)
@@ -224,20 +228,21 @@ final class RecordingViewModelTests: XCTestCase {
         XCTAssertEqual(f.model.phase, .resultReady)
         XCTAssertEqual(f.model.transcript, "Hello world. Nice day.")
         f.model.saveFeedback()
-        await flush()
+        guard await waitUntil({ f.storage.saves.count == 2 }) else { return }
         XCTAssertEqual(f.storage.saves.count, 2)
         f.storage.succeed(1, id: 5)
-        await flush()
+        guard await waitUntil({ f.model.phase != .saving }) else { return }
         XCTAssertEqual(f.model.consumeCompletion()?.summaryID, 5)
     }
 
     func test_saveWithoutCommittedIDIsNotRetriedToAvoidDuplicates() async {
         let f = Fixture()
+        defer { f.storage.finishPending() }
         f.recordFinishedResult()
         f.model.saveFeedback()
-        await flush()
+        guard await waitUntil({ f.storage.saves.count == 1 }) else { return }
         f.storage.succeed(0, id: nil)
-        await flush()
+        guard await waitUntil({ f.model.phase != .saving }) else { return }
 
         XCTAssertEqual(f.model.phase, .failed(.saveOutcomeUnknown))
         XCTAssertNil(f.model.completion)
@@ -280,12 +285,13 @@ final class RecordingViewModelTests: XCTestCase {
 
     func test_lateRecognitionCallbackCannotChangeSavingOrCompletion() async {
         let f = Fixture()
+        defer { f.storage.finishPending() }
         f.recordFinishedResult()
         f.model.saveFeedback()
-        await flush()
+        guard await waitUntil({ f.storage.saves.count == 1 }) else { return }
         f.capture.emit(.ended("stray final"))
         f.storage.succeed(0, id: 3)
-        await flush()
+        guard await waitUntil({ f.model.phase != .saving }) else { return }
         f.capture.emit(.ended("stray final"))
 
         XCTAssertEqual(f.model.phase, .completed)
@@ -355,15 +361,16 @@ final class RecordingViewModelTests: XCTestCase {
 
     func test_leavingWhileSavingLetsSaveFinishButSuppressesCompletion() async {
         let f = Fixture()
+        defer { f.storage.finishPending() }
         f.recordFinishedResult()
         f.model.saveFeedback()
-        await flush()
+        guard await waitUntil({ f.storage.saves.count == 1 }) else { return }
         f.model.leave()
 
         XCTAssertEqual(f.model.phase, .saving, "시작된 저장은 취소하지 않습니다")
         f.model.saveFeedback()
         f.storage.succeed(0, id: 11)
-        await flush()
+        guard await waitUntil({ f.model.phase != .saving }) else { return }
 
         XCTAssertEqual(f.model.phase, .completed)
         XCTAssertNil(f.model.completion)
@@ -373,12 +380,13 @@ final class RecordingViewModelTests: XCTestCase {
 
     func test_leavingWhileSavingThenFailingDoesNotRetryAutomatically() async {
         let f = Fixture()
+        defer { f.storage.finishPending() }
         f.recordFinishedResult()
         f.model.saveFeedback()
-        await flush()
+        guard await waitUntil({ f.storage.saves.count == 1 }) else { return }
         f.model.leave()
         f.storage.fail(0)
-        await flush()
+        guard await waitUntil({ f.model.phase != .saving }) else { return }
 
         XCTAssertEqual(f.model.phase, .failed(.saveFailed))
         XCTAssertEqual(f.storage.saves.count, 1)
@@ -387,11 +395,12 @@ final class RecordingViewModelTests: XCTestCase {
 
     func test_leavingAfterCompletionKeepsSingleDelivery() async {
         let f = Fixture()
+        defer { f.storage.finishPending() }
         f.recordFinishedResult()
         f.model.saveFeedback()
-        await flush()
+        guard await waitUntil({ f.storage.saves.count == 1 }) else { return }
         f.storage.succeed(0, id: 8)
-        await flush()
+        guard await waitUntil({ f.model.phase != .saving }) else { return }
         let completion = f.model.consumeCompletion()
         f.model.leave()
 
@@ -399,6 +408,47 @@ final class RecordingViewModelTests: XCTestCase {
         XCTAssertNil(f.model.consumeCompletion())
         XCTAssertEqual(f.storage.saves.count, 1)
     }
+
+    private func waitUntil(
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ predicate: @escaping @MainActor () -> Bool
+    ) async -> Bool {
+        let waiter = RecordingConditionWaiter(predicate: predicate)
+        waiter.observe()
+        await fulfillment(of: [waiter.expectation], timeout: 2)
+        waiter.stop()
+        let reached = predicate()
+        XCTAssertTrue(reached, file: file, line: line)
+        return reached
+    }
+}
+
+@MainActor
+private final class RecordingConditionWaiter {
+    let expectation = XCTestExpectation(description: "Recording workflow reached expected state")
+    private let predicate: @MainActor () -> Bool
+    private var stopped = false
+
+    nonisolated deinit {}
+
+    init(predicate: @escaping @MainActor () -> Bool) {
+        self.predicate = predicate
+    }
+
+    func observe() {
+        guard !stopped else { return }
+        withObservationTracking {
+            if predicate() {
+                stopped = true
+                expectation.fulfill()
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observe() }
+        }
+    }
+
+    func stop() { stopped = true }
 }
 
 @MainActor

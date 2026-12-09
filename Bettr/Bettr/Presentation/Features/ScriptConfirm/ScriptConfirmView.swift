@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 struct ScriptConfirmView: View {
     @Environment(NavigationRouter.self) var router
+    @Environment(AccountSession.self) private var accountSession
     @Environment(\.dismiss) private var dismiss
 
     private static let maxCharacterCount = 2000
@@ -22,6 +23,7 @@ struct ScriptConfirmView: View {
     // 뒤로가기 확인 알림
     @State private var showBackAlert: Bool = false
     @State private var isVisible = false
+    @State private var invalidationID: UUID?
 
     init(
         initialText: String?,
@@ -148,10 +150,18 @@ struct ScriptConfirmView: View {
         .onChange(of: viewModel.errorMessage) { _, message in showErrorAlert = message != nil }
         .onChange(of: viewModel.completion) { _, _ in showSavedScript() }
         .onChange(of: router.path) { _, _ in viewModel.cancel() }
-        .onAppear { isVisible = true }
+        .onAppear {
+            isVisible = true
+            invalidationID = accountSession.onInvalidation {
+                isVisible = false
+                viewModel.cancel()
+            }
+        }
         .onDisappear {
             isVisible = false
             viewModel.cancel()
+            accountSession.removeInvalidation(invalidationID)
+            invalidationID = nil
         }
     }
 
@@ -216,6 +226,7 @@ struct ScriptConfirmView: View {
                 Thank you for listening.
                 """, initialTitle: "Dewy's Speech")
             .environment(NavigationRouter())
+            .environment(AccountSession(composition: composition))
         }
     }
 }

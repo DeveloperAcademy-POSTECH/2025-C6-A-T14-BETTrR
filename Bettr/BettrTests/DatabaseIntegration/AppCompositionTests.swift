@@ -79,7 +79,7 @@ final class AppCompositionTests: XCTestCase {
 
     func test_testHostLaunchContext_thenCreatesAnIsolatedEmptyComposition() async throws {
         XCTAssertTrue(AppLaunchContext.usesIsolatedDependencies)
-        let composition = try AppLaunchContext.makeComposition()
+        let composition = try PreviewComposition.make()
         let home = composition.makeHomeListModel()
 
         await home.refresh()

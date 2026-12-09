@@ -4,6 +4,24 @@ import XCTest
 
 @MainActor
 final class HomeListModelTests: XCTestCase {
+    func test_invalidate_whenDeletionIsPending_thenDiscardsLateFailureAndDoesNotRestart() async {
+        let service = ControlledHomeScriptService()
+        let model = HomeListModel(scriptService: service)
+        model.startObserving()
+        service.observations[0]([script(id: 1)])
+        let deletion = Task { await model.deleteScript(id: 1) }
+        await service.waitForDeletion(1)
+        model.invalidate()
+        service.failDeletion(1)
+        await deletion.value
+        service.observations[0]([script(id: 2)])
+        model.startObserving()
+        await model.refresh()
+        XCTAssertNil(model.scripts)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(service.observations.count, 1)
+    }
+
     func test_observationSupersedesPendingFetchAndStopsOnDisappear() async {
         let service = ControlledHomeScriptService()
         let model = HomeListModel(scriptService: service)
