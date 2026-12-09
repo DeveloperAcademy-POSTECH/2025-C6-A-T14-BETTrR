@@ -26,19 +26,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 struct BettrApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
     
-    private let composition: AppComposition
-    
-    init() {
-        do {
-            composition = try AppLaunchContext.makeComposition()
-        } catch {
-            fatalError("Failed to initialize isolated app dependencies")
-        }
-    }
-    
     var body: some Scene {
         WindowGroup {
-            ContentView(composition: composition)
+            AppRootView()
         }
     }
 }

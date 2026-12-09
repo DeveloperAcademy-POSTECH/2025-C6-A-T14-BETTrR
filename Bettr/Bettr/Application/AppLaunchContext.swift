@@ -13,6 +13,6 @@ enum AppLaunchContext {
         if usesIsolatedDependencies {
             return try PreviewComposition.make()
         }
-        return AppComposition.live()
+        return AppComposition.live(database: try AppDatabase.openDisk(at: AppDatabase.defaultDatabaseURL()))
     }
 }

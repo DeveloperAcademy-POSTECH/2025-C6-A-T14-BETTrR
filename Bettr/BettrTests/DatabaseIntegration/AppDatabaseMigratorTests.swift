@@ -38,7 +38,7 @@ final class AppDatabaseMigratorTests: XCTestCase {
             .appendingPathComponent("AppDatabaseMigratorTests-\(UUID().uuidString).sqlite")
         defer { try? FileManager.default.removeItem(at: databaseURL) }
 
-        try makeLegacyDatabase(at: databaseURL)
+        try Self.makeLegacyDatabase(at: databaseURL)
 
         let dbQueue = try DatabaseQueue(path: databaseURL.path)
         try AppDatabaseMigrator.migrate(dbQueue)
@@ -59,7 +59,7 @@ final class AppDatabaseMigratorTests: XCTestCase {
         }
     }
 
-    private func makeLegacyDatabase(at databaseURL: URL) throws {
+    static func makeLegacyDatabase(at databaseURL: URL) throws {
         let dbQueue = try DatabaseQueue(path: databaseURL.path)
 
         try dbQueue.write { db in
