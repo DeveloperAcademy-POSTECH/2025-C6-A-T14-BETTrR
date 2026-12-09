@@ -19,6 +19,8 @@ class FeedbackHistoryViewModel {
     private(set) var currentTitle = "Loading..."
     var isLoading = true
     var currentError: AppError? = nil
+    private var loadTask: Task<Void, Never>?
+    private var activeLoadID: UUID?
     
     // MARK: - Initialization
     
@@ -34,35 +36,54 @@ class FeedbackHistoryViewModel {
     
     @MainActor
     func onAppear() {
-        Task {
-            await loadFeedbackHistory()
-        }
+        startLoading()
+    }
+
+    @MainActor
+    func onDisappear() {
+        loadTask?.cancel()
+        loadTask = nil
+        activeLoadID = nil
+        isLoading = false
     }
     
     @MainActor
     func retryLoadData() {
         self.feedbackHistoryData = nil
         self.currentTitle = "Loading..."
-        Task {
-            await loadFeedbackHistory()
-        }
+        startLoading()
+    }
+
+    @MainActor
+    private func startLoading() {
+        loadTask?.cancel()
+        let id = UUID()
+        activeLoadID = id
+        loadTask = Task { await loadFeedbackHistory(id: id) }
     }
     
     // MARK: - Private Methods
     
     @MainActor
-    private func loadFeedbackHistory() async {
+    private func loadFeedbackHistory(id: UUID) async {
+        guard activeLoadID == id, !Task.isCancelled else { return }
         self.isLoading = true
         self.currentError = nil
         
         let scriptId = self.scriptId
         let maxRetries = 2
         
-        defer { self.isLoading = false }
+        defer {
+            if activeLoadID == id {
+                activeLoadID = nil
+                self.isLoading = false
+            }
+        }
         
         for attempt in 0...maxRetries {
             do {
                 let fetchedData = try await self.scriptService.fetchFeedbackSnapshot(scriptId: scriptId, summaryId: nil)
+                guard activeLoadID == id, !Task.isCancelled else { return }
                 let script = fetchedData.script
                 let sentences = fetchedData.sentences
                 
@@ -96,6 +117,7 @@ class FeedbackHistoryViewModel {
                 return
                 
             } catch {
+                guard activeLoadID == id, !Task.isCancelled, !(error is CancellationError) else { return }
                 let appError = error.toAppError()
                 AppLog.database.error("피드백 기록 불러오기 실패")
                 
@@ -113,7 +135,6 @@ class FeedbackHistoryViewModel {
                     let delaySeconds = UInt64(pow(2, Double(attempt)))
                     try await Task.sleep(nanoseconds: delaySeconds * 1_000_000_000)
                 } catch {
-                    self.currentError = .unknown("작업이 취소되었습니다.")
                     return
                 }
             }

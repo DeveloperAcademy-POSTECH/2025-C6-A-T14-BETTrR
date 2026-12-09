@@ -38,9 +38,7 @@ struct FeedbackHistoryView: View {
                     ProgressView()
                 } else if let error = viewModel.currentError { // 에러
                     ErrorView(error: error) {
-                        Task { // 다시 시도
-                            viewModel.retryLoadData()
-                        }
+                        viewModel.retryLoadData()
                     }
                 } else if viewModel.feedbackHistoryData != nil { // 성공
                     ViewThatFits(in: .horizontal) {
@@ -59,9 +57,7 @@ struct FeedbackHistoryView: View {
                     }
                 } else { // 예외 케이스: 로딩도 아니고, 에러도 아닌데, 데이터도 없는 경우
                     ErrorView(error: .unknown("데이터를 불러오지 못했습니다.")) {
-                        Task {
-                            viewModel.retryLoadData()
-                        }
+                        viewModel.retryLoadData()
                     }
                 }
             }
@@ -72,6 +68,9 @@ struct FeedbackHistoryView: View {
             .cancelToolbar(isXmark: true)
             .onAppear {
                 viewModel.onAppear()
+            }
+            .onDisappear {
+                viewModel.onDisappear()
             }
             .navigationDestination(for: ModalRoute.self) { route in
                 navigationDestinationView(route)

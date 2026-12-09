@@ -26,6 +26,21 @@ class ScriptManagementService: ScriptManagementServiceProtocol {
     func fetchAllScripts() async throws -> [Script] {
         return try await scriptRepository.fetchAllScripts()
     }
+
+    func observeScripts(
+        onChange: @escaping @MainActor ([Script]) -> Void,
+        onError: @escaping @MainActor (Error) -> Void
+    ) -> ScriptObservation {
+        scriptRepository.observeScripts(onChange: onChange, onError: onError)
+    }
+
+    func observeScript(
+        id: Int64,
+        onChange: @escaping @MainActor (ScriptContentSnapshot?) -> Void,
+        onError: @escaping @MainActor (Error) -> Void
+    ) -> ScriptObservation {
+        scriptRepository.observeScript(id: id, onChange: onChange, onError: onError)
+    }
     
     // MARK: - Script Read with Relations
     func fetchScriptWithSentences(id: Int64) async throws -> (script: Script, sentences: [Sentence]) {

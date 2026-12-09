@@ -40,6 +40,71 @@ final class HomeListRegressionTests: XCTestCase {
         XCTAssertEqual(scripts.map(\.id), [remaining.id])
     }
 
+    func test_observeScripts_receivesDatabaseChanges_andStopsAfterCancellation() async throws {
+        _ = try makeModel()
+        let service = ScriptManagementService(scriptRepository: ScriptRepository(dbQueue: dbQueue))
+        let initial = expectation(description: "initial empty list")
+        let added = expectation(description: "insert observed")
+        let cancelled = expectation(description: "no observation after cancellation")
+        cancelled.isInverted = true
+        var hasAdded = false
+        let observation = service.observeScripts { scripts in
+            if scripts.isEmpty { initial.fulfill() }
+            if scripts.contains(where: { $0.title == "Added" }) {
+                hasAdded = true
+                added.fulfill()
+            }
+            if hasAdded && scripts.contains(where: { $0.title == "After cancellation" }) {
+                cancelled.fulfill()
+            }
+        } onError: { error in
+            XCTFail("Observation failed: \(error)")
+        }
+        await fulfillment(of: [initial], timeout: 2)
+        _ = try await saveScript(title: "Added", viewedAt: 1)
+        await fulfillment(of: [added], timeout: 2)
+        observation.cancel()
+        _ = try await saveScript(title: "After cancellation", viewedAt: 2)
+        await fulfillment(of: [cancelled], timeout: 0.2)
+    }
+
+    func test_observeScript_seesRelatedChangesAndDeletion() async throws {
+        _ = try makeModel()
+        let script = try await saveScript(title: "Original", viewedAt: 1)
+        let scriptID = try XCTUnwrap(script.id)
+        try await dbQueue.write { db in
+            var sentence = Sentence(scriptId: scriptID, orderIndex: 0, englishText: "Original", koreanText: "")
+            try sentence.insert(db)
+            var chunk = Chunk(sentenceId: try XCTUnwrap(sentence.id), orderIndex: 0, englishText: "Original", koreanText: "")
+            try chunk.insert(db)
+        }
+        let service = ScriptManagementService(scriptRepository: ScriptRepository(dbQueue: dbQueue))
+        let initial = expectation(description: "initial script")
+        let updated = expectation(description: "related content updated")
+        let deleted = expectation(description: "script deleted")
+        let observation = service.observeScript(id: scriptID) { snapshot in
+            guard let snapshot else { deleted.fulfill(); return }
+            if snapshot.script.title == "Original" { initial.fulfill() }
+            if snapshot.script.title == "Updated" {
+                XCTAssertEqual(snapshot.sentences.first?.sentence.englishText, "Updated")
+                XCTAssertEqual(snapshot.sentences.first?.chunks.first?.englishText, "Updated")
+                updated.fulfill()
+            }
+        } onError: { error in
+            XCTFail("Observation failed: \(error)")
+        }
+        await fulfillment(of: [initial], timeout: 2)
+        try await dbQueue.write { db in
+            try db.execute(sql: "UPDATE script SET title = 'Updated' WHERE id = ?", arguments: [scriptID])
+            try db.execute(sql: "UPDATE sentence SET englishText = 'Updated' WHERE scriptId = ?", arguments: [scriptID])
+            try db.execute(sql: "UPDATE chunk SET englishText = 'Updated' WHERE sentenceId IN (SELECT id FROM sentence WHERE scriptId = ?)", arguments: [scriptID])
+        }
+        await fulfillment(of: [updated], timeout: 2)
+        try await service.deleteScript(id: scriptID)
+        await fulfillment(of: [deleted], timeout: 2)
+        observation.cancel()
+    }
+
     private var dbQueue: DatabaseQueue!
 
     private func makeModel() throws -> HomeListModel {

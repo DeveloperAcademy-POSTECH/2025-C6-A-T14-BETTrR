@@ -198,4 +198,125 @@ final class MemorizationLoadingTests: XCTestCase {
         XCTAssertEqual(model.currentTitle, "Renamed")
         XCTAssertEqual(model.scriptData?.title, "Renamed")
     }
+
+    func test_observationSupersedesPendingLoad_andIgnoresLateResult() async {
+        model.onAppear()
+        await flush()
+        storage.emit(0, title: "Updated", sentenceTexts: ["New"])
+        await flush()
+        storage.complete(0, title: "Stale", sentenceTexts: ["Old"])
+        await flush()
+        XCTAssertEqual(model.currentTitle, "Updated")
+        XCTAssertEqual(model.scriptData?.sentences.map(\.englishText), ["New"])
+        XCTAssertEqual(storage.viewedScriptIDs, [1])
+    }
+
+    func test_deletionStopsPlaybackAndLateLoadCannotRestoreScript() async {
+        let audio = FakeAudioPlayback()
+        model = MemorizationViewModel(scriptId: 1, scriptTitle: "Title", scriptService: storage, audioService: audio)
+        model.onAppear()
+        await flush()
+        storage.emit(0, title: "Title", sentenceTexts: ["New"])
+        await flush()
+        model.togglePlayStop()
+        XCTAssertTrue(audio.isPlaybackActive)
+        model.startLoading()
+        await flush()
+        storage.emitDeletion(1)
+        storage.complete(0, title: "Old", sentenceTexts: ["Old"])
+        storage.complete(1, title: "Old", sentenceTexts: ["Old"])
+        await flush()
+        XCTAssertTrue(model.scriptWasDeleted)
+        XCTAssertNil(model.scriptData)
+        XCTAssertFalse(audio.isPlaybackActive)
+        XCTAssertGreaterThan(audio.stopCount, 0)
+    }
+
+    func test_disappearCancelsObservationAndIgnoresLateDeletion() async {
+        model.onAppear()
+        await flush()
+        model.onDisappear()
+        storage.emitDeletion(0)
+        storage.complete(0, title: "Late", sentenceTexts: ["Late"])
+        await flush()
+        XCTAssertEqual(storage.cancelledObservations, [0])
+        XCTAssertFalse(model.scriptWasDeleted)
+        XCTAssertNil(model.scriptData)
+    }
+
+    func test_feedbackModalKeepsObservationSoDeletionIsHandled() async {
+        model.onAppear()
+        await flush()
+        storage.emit(0, title: "Title", sentenceTexts: ["Hello"])
+        model.presentFeedbackModal()
+        model.onDisappear(keepObserving: true)
+        storage.emitDeletion(0)
+        storage.complete(0, title: "Stale", sentenceTexts: ["Old"])
+        await flush()
+        XCTAssertTrue(model.scriptWasDeleted)
+        XCTAssertFalse(model.uiState.showFeedbackModal)
+        XCTAssertNil(model.scriptData)
+        model.onDisappear()
+        XCTAssertEqual(storage.cancelledObservations, [0])
+    }
+
+    func test_observationUpdatesTitleWhileEditingWithoutEndingEditing() async {
+        model.onAppear()
+        await flush()
+        storage.emit(0, title: "Original", sentenceTexts: ["Hello"])
+        model.uiState.isTitleEditing = true
+        storage.emit(0, title: "Remote", sentenceTexts: ["Hello"])
+        XCTAssertTrue(model.uiState.isTitleEditing)
+        XCTAssertEqual(model.currentTitle, "Remote")
+        storage.complete(0, title: "Stale", sentenceTexts: ["Old"])
+        await flush()
+    }
+
+    func test_observationFromBeforeTitleSaveCannotOverrideSavedTitle() async {
+        model.onAppear()
+        await flush()
+        storage.emit(0, title: "Original", sentenceTexts: ["Hello"])
+        await model.saveTitle("Saved")
+        storage.emit(0, title: "Stale", sentenceTexts: ["Hello"])
+        XCTAssertEqual(model.currentTitle, "Saved")
+        storage.emit(1, title: "Saved", sentenceTexts: ["Hello"])
+        storage.complete(0, title: "Stale", sentenceTexts: ["Old"])
+        await flush()
+        XCTAssertEqual(model.currentTitle, "Saved")
+        XCTAssertEqual(model.scriptData?.title, "Saved")
+    }
+
+    func test_observedContentChangeStopsPlaybackAndClearsHiddenState() async {
+        let audio = FakeAudioPlayback()
+        model = MemorizationViewModel(scriptId: 1, scriptTitle: "Title", scriptService: storage, audioService: audio)
+        model.onAppear()
+        await flush()
+        storage.emit(0, title: "Title", sentenceTexts: ["Before"])
+        model.handleSentenceTap(sentence: model.scriptData!.sentences[0])
+        XCTAssertTrue(model.isSentenceHidden(0))
+        model.togglePlayStop()
+        storage.emit(0, title: "Title", sentenceTexts: ["After"])
+        XCTAssertFalse(audio.isPlaybackActive)
+        XCTAssertFalse(model.isSentenceHidden(0))
+        XCTAssertEqual(model.scriptData?.sentences.first?.englishText, "After")
+        storage.complete(0, title: "Stale", sentenceTexts: ["Before"])
+        await flush()
+    }
+
+    func test_retryRestartsObservationAfterObservationFailure() async {
+        model.onAppear()
+        await flush()
+        storage.emit(0, title: "Title", sentenceTexts: ["Before"])
+        storage.observationErrors[0](ScriptRepositoryError.databaseError(message: "temporary"))
+        XCTAssertNotNil(model.currentError)
+        model.startLoading(observe: true)
+        await flush()
+        XCTAssertEqual(storage.observations.count, 2)
+        storage.emit(1, title: "Updated", sentenceTexts: ["After"])
+        storage.complete(0, title: "Stale", sentenceTexts: ["Before"])
+        storage.complete(1, title: "Stale", sentenceTexts: ["Before"])
+        await flush()
+        XCTAssertNil(model.currentError)
+        XCTAssertEqual(model.scriptData?.sentences.first?.englishText, "After")
+    }
 }

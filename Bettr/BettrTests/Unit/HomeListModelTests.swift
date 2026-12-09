@@ -4,6 +4,72 @@ import XCTest
 
 @MainActor
 final class HomeListModelTests: XCTestCase {
+    func test_observationSupersedesPendingFetchAndStopsOnDisappear() async {
+        let service = ControlledHomeScriptService()
+        let model = HomeListModel(scriptService: service)
+        let fetch = Task { await model.refresh() }
+        await service.waitForFetch(1)
+        model.startObserving()
+        service.observations[0]([script(id: 2)])
+        service.completeFetch(1, scripts: [script(id: 1)])
+        await fetch.value
+        XCTAssertEqual(model.scripts?.map(\.id), [2])
+        model.stopObserving()
+        service.observations[0]([script(id: 3)])
+        XCTAssertEqual(model.scripts?.map(\.id), [2])
+        XCTAssertEqual(service.cancelledObservations, [0])
+    }
+
+    func test_observationDoesNotRestartAfterDisappearingDuringDeletion() async {
+        let service = ControlledHomeScriptService()
+        let model = HomeListModel(scriptService: service)
+        model.startObserving()
+        service.observations[0]([script(id: 1)])
+        let deletion = Task { await model.deleteScript(id: 1) }
+        await service.waitForDeletion(1)
+        model.stopObserving()
+        service.completeDeletion(1)
+        await deletion.value
+        XCTAssertEqual(service.observations.count, 1)
+        XCTAssertEqual(service.cancelledObservations, [0])
+    }
+
+    func test_observationWaitsForPendingDeletionBeforeRestarting() async {
+        let service = ControlledHomeScriptService()
+        let model = HomeListModel(scriptService: service)
+        model.startObserving()
+        service.observations[0]([script(id: 1)])
+        let deletion = Task { await model.deleteScript(id: 1) }
+        await service.waitForDeletion(1)
+        model.stopObserving()
+        model.startObserving()
+        XCTAssertEqual(service.observations.count, 1)
+        service.completeDeletion(1)
+        await deletion.value
+        XCTAssertEqual(service.observations.count, 2)
+        service.observations[0]([script(id: 1)])
+        service.observations[1]([])
+        XCTAssertTrue(model.scripts?.isEmpty == true)
+        model.stopObserving()
+    }
+
+    func test_observationAfterFailedDeletionKeepsErrorVisible() async {
+        let service = ControlledHomeScriptService()
+        let model = HomeListModel(scriptService: service)
+        model.startObserving()
+        service.observations[0]([script(id: 1)])
+        let deletion = Task { await model.deleteScript(id: 1) }
+        await service.waitForDeletion(1)
+        service.failDeletion(1)
+        await deletion.value
+        service.observations[1]([script(id: 1)])
+        XCTAssertEqual(model.scripts?.map(\.id), [1])
+        XCTAssertNotNil(model.errorMessage)
+        await model.refresh()
+        service.observations[2]([script(id: 1)])
+        XCTAssertNil(model.errorMessage)
+        model.stopObserving()
+    }
     func test_refresh_whenInitialLoadFails_thenShowsErrorAndRetryLoadsList() async {
         let service = ControlledHomeScriptService()
         let model = HomeListModel(scriptService: service)
@@ -186,6 +252,16 @@ final class HomeListModelTests: XCTestCase {
 
 @MainActor
 private final class ControlledHomeScriptService: HomeScriptServicing {
+    private(set) var observations: [@MainActor ([Script]) -> Void] = []
+    private(set) var cancelledObservations: [Int] = []
+
+    func observeScripts(onChange: @escaping @MainActor ([Script]) -> Void,
+                        onError: @escaping @MainActor (Error) -> Void) -> ScriptObservation {
+        let index = observations.count
+        observations.append(onChange)
+        return ScriptObservation { [weak self] in self?.cancelledObservations.append(index) }
+    }
+
     private(set) var fetchCount = 0
     private var deletionCount = 0
     private var fetches: [Int: CheckedContinuation<[Script], Error>] = [:]

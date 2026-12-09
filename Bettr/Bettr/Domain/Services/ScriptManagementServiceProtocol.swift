@@ -16,11 +16,32 @@ struct FeedbackSnapshot {
     let details: [FeedbackDetail]
 }
 
+typealias ScriptContentSnapshot = (script: Script, sentences: [(sentence: Sentence, chunks: [Chunk])])
+
+/// 화면 수명이 끝나면 관찰을 명시적으로 해제합니다.
+@MainActor
+final class ScriptObservation {
+    private var cancelAction: (() -> Void)?
+
+    init(cancel: @escaping () -> Void) {
+        cancelAction = cancel
+    }
+
+    func cancel() {
+        cancelAction?()
+        cancelAction = nil
+    }
+}
+
 /// 홈 목록은 조회와 삭제 계약만 사용합니다.
 @MainActor
 protocol HomeScriptServicing {
     func fetchAllScripts() async throws -> [Script]
     func deleteScript(id: Int64) async throws
+    func observeScripts(
+        onChange: @escaping @MainActor ([Script]) -> Void,
+        onError: @escaping @MainActor (Error) -> Void
+    ) -> ScriptObservation
 }
 
 /// UI 호출은 MainActor에서 시작하며, DB 작업은 GRDB queue에 위임합니다.
@@ -37,6 +58,11 @@ protocol ScriptManagementServiceProtocol: HomeScriptServicing {
     // MARK: - Script Read with Relations
     func fetchScriptWithSentences(id: Int64) async throws -> (script: Script, sentences: [Sentence])
     func fetchScriptWithSentencesAndChunks(id: Int64) async throws -> (script: Script, sentences: [(sentence: Sentence, chunks: [Chunk])])
+    func observeScript(
+        id: Int64,
+        onChange: @escaping @MainActor (ScriptContentSnapshot?) -> Void,
+        onError: @escaping @MainActor (Error) -> Void
+    ) -> ScriptObservation
 
     // MARK: - Script Update
     func updateLastViewedAt(forScriptId scriptId: Int64) async throws

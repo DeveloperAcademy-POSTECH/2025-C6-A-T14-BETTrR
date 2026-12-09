@@ -579,6 +579,8 @@ private enum StorageFailure: Error {
 
 @MainActor @Observable
 private final class ControlledStorage: ScriptManagementServiceProtocol {
+    func observeScripts(onChange: @escaping @MainActor ([Script]) -> Void, onError: @escaping @MainActor (Error) -> Void) -> ScriptObservation { fatalError("Unexpected observation") }
+    func observeScript(id: Int64, onChange: @escaping @MainActor (ScriptContentSnapshot?) -> Void, onError: @escaping @MainActor (Error) -> Void) -> ScriptObservation { fatalError("Unexpected observation") }
     var completesImmediately = false
     private(set) var inputs: [ScriptData] = []
     private(set) var wasCancelledAfterResume: [Bool] = []

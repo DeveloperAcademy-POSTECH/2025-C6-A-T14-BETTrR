@@ -44,7 +44,7 @@ struct HomeView: View {
             }
         }
         .task {
-            await model.refresh()
+            model.startObserving()
         }
         .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhoto, matching: .images)
         .fullScreenCover(isPresented: $isShowingCamera) {
@@ -65,7 +65,10 @@ struct HomeView: View {
             }
         }
         .onChange(of: importModel.completion) { _, _ in showImportedScript() }
-        .onDisappear { importModel.cancel() }
+        .onDisappear {
+            model.stopObserving()
+            importModel.cancel()
+        }
         .alert("스크립트를 삭제하시겠어요?", isPresented: $showingDeleteConfirm, presenting: scriptToDelete) { script in
             Button("삭제", role: .destructive) {
                 deleteScript(script: script)

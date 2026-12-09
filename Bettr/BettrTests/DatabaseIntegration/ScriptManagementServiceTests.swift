@@ -419,6 +419,7 @@ final class ScriptManagementServiceTests: XCTestCase {
 
     // MARK: - Script Read with Relations Tests
 
+    @MainActor
     func test_feedbackSnapshot_filtersDetailsByScriptAndSelectedSummary() async throws {
         let data = ScriptData(title: "Snapshot", sentences: [
             SentenceData(orderIndex: 0, englishText: "Hello", koreanText: "안녕", chunks: [

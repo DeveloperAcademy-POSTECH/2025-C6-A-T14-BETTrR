@@ -106,6 +106,8 @@ struct RecordedFeedbackSave {
 
 @MainActor
 final class FakeFeedbackStorage: ScriptManagementServiceProtocol {
+    func observeScripts(onChange: @escaping @MainActor ([Script]) -> Void, onError: @escaping @MainActor (Error) -> Void) -> ScriptObservation { fatalError("Unexpected observation") }
+    func observeScript(id: Int64, onChange: @escaping @MainActor (ScriptContentSnapshot?) -> Void, onError: @escaping @MainActor (Error) -> Void) -> ScriptObservation { fatalError("Unexpected observation") }
     private(set) var saves: [RecordedFeedbackSave] = []
     private var pending: [Int: CheckedContinuation<FeedbackSummary, Error>] = [:]
 
