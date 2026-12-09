@@ -79,6 +79,17 @@ final class DiskDatabaseRecoveryTests: XCTestCase {
         }
     }
 
+    func test_backupRemains_whenOriginalIsMissing_thenOpenDoesNotCreateEmptyDatabase() throws {
+        try withDatabaseURL { url in
+            let backup = AppDatabase.backupURL(for: url)
+            try AppDatabaseMigratorTests.makeLegacyDatabase(at: backup)
+            XCTAssertThrowsError(try AppDatabase.openDisk(at: url))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+            try AppDatabase.restoreBackup(at: url)
+            try assertFixture(at: url)
+        }
+    }
+
     private func withDatabaseURL(_ test: (URL) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

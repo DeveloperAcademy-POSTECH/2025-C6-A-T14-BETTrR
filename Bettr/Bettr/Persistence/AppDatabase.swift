@@ -28,24 +28,23 @@ final class AppDatabase {
     }
 
     /// 기존 DB의 미완료 마이그레이션은 일관된 SQLite 백업을 남긴 뒤 실행합니다.
-    /// 실패 시 원본과 백업을 유지하며 호출자가 재시도 또는 복원을 선택합니다.
+    /// 실패 시 원본과 백업을 유지하며 명시적인 복원 후 재시도합니다.
     static func openDisk(
         at url: URL,
         migrator: DatabaseMigrator = AppDatabaseMigrator.migrator
     ) throws -> AppDatabase {
         let existed = FileManager.default.fileExists(atPath: url.path)
+        let backup = backupURL(for: url)
+        // 백업이 남은 상태에서 원본이 손상됐거나 없어도 원본을 새로 만들지 않습니다.
+        guard !FileManager.default.fileExists(atPath: backup.path) else {
+            throw DiskDatabaseError.pendingRecovery
+        }
         let queue = try DatabaseQueue(path: url.path)
         let completed = try queue.read { db in
             guard try !migrator.hasBeenSuperseded(db) else {
                 throw DiskDatabaseError.newerSchema
             }
             return try migrator.hasCompletedMigrations(db)
-        }
-        let backup = backupURL(for: url)
-        // 남은 백업은 이전 시도의 복구 지점입니다. 마이그레이션이 중간에
-        // 완료됐는지 추측하여 덮거나 삭제하지 않고 명시적 복원을 요구합니다.
-        if FileManager.default.fileExists(atPath: backup.path) {
-            throw DiskDatabaseError.pendingRecovery
         }
         if existed && !completed {
             try makeBackup(of: queue, at: backup)
