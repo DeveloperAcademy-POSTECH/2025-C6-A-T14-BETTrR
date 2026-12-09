@@ -1,5 +1,6 @@
 import BettrAI
 import Foundation
+import Observation
 @testable import Bettr
 
 @MainActor
@@ -105,11 +106,15 @@ struct RecordedFeedbackSave {
 }
 
 @MainActor
+@Observable
 final class FakeFeedbackStorage: ScriptManagementServiceProtocol {
     func observeScripts(onChange: @escaping @MainActor ([Script]) -> Void, onError: @escaping @MainActor (Error) -> Void) -> ScriptObservation { fatalError("Unexpected observation") }
     func observeScript(id: Int64, onChange: @escaping @MainActor (ScriptContentSnapshot?) -> Void, onError: @escaping @MainActor (Error) -> Void) -> ScriptObservation { fatalError("Unexpected observation") }
     private(set) var saves: [RecordedFeedbackSave] = []
-    private var pending: [Int: CheckedContinuation<FeedbackSummary, Error>] = [:]
+    @ObservationIgnored private var pending: [Int: CheckedContinuation<FeedbackSummary, Error>] = [:]
+    @ObservationIgnored private var finished = false
+
+    nonisolated deinit {}
 
     func createFeedbackSummary(
         scriptId: Int64,
@@ -120,6 +125,7 @@ final class FakeFeedbackStorage: ScriptManagementServiceProtocol {
         practiceDuration: Double,
         feedbackDetailsData: [(wordDiff: WordDiff, originalText: String?, sentenceIndex: Int, wordIndex: Int)]
     ) async throws -> FeedbackSummary {
+        guard !finished else { throw RecordingStorageFailure.rollback }
         let index = saves.count
         return try await withCheckedThrowingContinuation { continuation in
             pending[index] = continuation
@@ -144,6 +150,15 @@ final class FakeFeedbackStorage: ScriptManagementServiceProtocol {
 
     func fail(_ index: Int, error: Error = RecordingStorageFailure.rollback) {
         pending.removeValue(forKey: index)?.resume(throwing: error)
+    }
+
+    func finishPending() {
+        finished = true
+        let continuations = Array(pending.values)
+        pending.removeAll()
+        for continuation in continuations {
+            continuation.resume(throwing: RecordingStorageFailure.rollback)
+        }
     }
 
     func createScript(scriptData: ScriptData) async throws -> Script { fatalError("Unexpected write") }
