@@ -1,4 +1,5 @@
 import BettrAI
+import Observation
 import XCTest
 @testable import Bettr
 
@@ -109,10 +110,19 @@ final class MemorizationLoadingTests: XCTestCase {
     }
 
     func test_load_whenNotFound_thenShowsErrorWithoutRetry() async {
+        let fetchStarted = expectation(description: "스크립트 조회 시작")
+        storage.onFetchStarted = { fetchStarted.fulfill() }
         model.onAppear()
-        await flush()
+        await fulfillment(of: [fetchStarted], timeout: 2)
+
+        let loadingFinished = expectation(description: "스크립트 로딩 종료")
+        withObservationTracking {
+            _ = model.isLoadingScript
+        } onChange: {
+            Task { @MainActor in loadingFinished.fulfill() }
+        }
         storage.fail(0, error: ScriptRepositoryError.notFound(message: "missing"))
-        await flush()
+        await fulfillment(of: [loadingFinished], timeout: 2)
 
         XCTAssertEqual(storage.fetchCount, 1)
         XCTAssertNotNil(model.currentError)

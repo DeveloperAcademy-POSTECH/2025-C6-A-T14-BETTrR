@@ -69,6 +69,7 @@ final class FakeMemorizationStorage: ScriptManagementServiceProtocol {
     private(set) var viewedScriptIDs: [Int64] = []
     private(set) var submittedTitles: [String] = []
     var titleSaveError: Error?
+    var onFetchStarted: (() -> Void)?
     private var pending: [Int: CheckedContinuation<FetchedMemorizationScript, Error>] = [:]
     private(set) var observations: [@MainActor (ScriptContentSnapshot?) -> Void] = []
     private(set) var observationErrors: [@MainActor (Error) -> Void] = []
@@ -102,7 +103,10 @@ final class FakeMemorizationStorage: ScriptManagementServiceProtocol {
     func fetchScriptWithSentencesAndChunks(id: Int64) async throws -> FetchedMemorizationScript {
         let index = fetchCount
         fetchCount += 1
-        return try await withCheckedThrowingContinuation { pending[index] = $0 }
+        return try await withCheckedThrowingContinuation {
+            pending[index] = $0
+            onFetchStarted?()
+        }
     }
 
     func complete(_ index: Int, title: String, sentenceTexts: [String]) {
