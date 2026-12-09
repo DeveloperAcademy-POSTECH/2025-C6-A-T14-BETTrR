@@ -16,12 +16,14 @@ final class HomeListModel {
     private var observation: ScriptObservation?
     private var observationID: UUID?
     private var wantsObservation = false
+    private var isInvalidated = false
 
     init(scriptService: any HomeScriptServicing) {
         self.scriptService = scriptService
     }
 
     func startObserving() {
+        guard !isInvalidated else { return }
         wantsObservation = true
         if !isDeleting { restartObservation() }
     }
@@ -58,8 +60,16 @@ final class HomeListModel {
         isLoading = false
     }
 
+    func invalidate() {
+        isInvalidated = true
+        stopObserving()
+        scripts = nil
+        deletionErrorMessage = nil
+        errorMessage = nil
+    }
+
     func refresh() async {
-        guard !isDeleting, !Task.isCancelled else { return }
+        guard !isInvalidated, !isDeleting, !Task.isCancelled else { return }
         deletionErrorMessage = nil
         if wantsObservation {
             restartObservation()
@@ -95,7 +105,7 @@ final class HomeListModel {
     }
 
     func deleteScript(id: Int64) async {
-        guard !isDeleting, !Task.isCancelled else { return }
+        guard !isInvalidated, !isDeleting, !Task.isCancelled else { return }
         // 삭제 전에 시작된 조회가 나중에 완료되어도 삭제한 카드를 복원하지 않습니다.
         activeRequestID = nil
         isLoading = false
@@ -115,11 +125,12 @@ final class HomeListModel {
 
         do {
             try await scriptService.deleteScript(id: id)
+            guard !isInvalidated else { return }
             // DB 삭제 성공은 이후 조회 실패나 취소와 무관하게 목록에 반영합니다.
             scripts?.removeAll { $0.id == id }
             if !deletionStartedWhileObserving { await loadScripts() }
         } catch {
-            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            guard !isInvalidated, !Task.isCancelled, !(error is CancellationError) else { return }
             AppLog.database.error("스크립트 삭제 실패")
             deletionErrorMessage = "스크립트를 삭제하지 못했습니다. 다시 시도해 주세요."
             errorMessage = deletionErrorMessage

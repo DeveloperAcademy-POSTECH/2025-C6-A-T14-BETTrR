@@ -25,10 +25,14 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 @main
 struct BettrApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @State private var accounts = AccountSessionController(store: AccountStore(
+        legacyURL: AppDatabase.defaultDatabaseURL(),
+        defaults: .standard
+    ))
     
     var body: some Scene {
         WindowGroup {
-            AppRootView()
+            AppRootView(accounts: accounts)
         }
     }
 }

@@ -8,8 +8,10 @@
 import SwiftUI
 
 struct FeedbackResultView: View {
+    @Environment(AccountSession.self) private var accountSession
     @State private var viewModel: FeedbackResultViewModel
     @State private var loadRequest = 0
+    @State private var invalidationID: UUID?
     
     init(viewModel: FeedbackResultViewModel) {
         _viewModel = State(initialValue: viewModel)
@@ -36,8 +38,13 @@ struct FeedbackResultView: View {
         .navigationBarBackButtonHidden()
         .cancelToolbar()
         .task(id: loadRequest) {
-            await viewModel.loadFeedbackData()
+            if accountSession.isActive { await viewModel.loadFeedbackData() }
         }
-        .onDisappear { viewModel.cancelLoading() }
+        .onAppear { invalidationID = accountSession.onInvalidation { viewModel.cancelLoading() } }
+        .onDisappear {
+            viewModel.cancelLoading()
+            accountSession.removeInvalidation(invalidationID)
+            invalidationID = nil
+        }
     }
 }

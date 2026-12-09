@@ -53,6 +53,10 @@ final class AppComposition {
         )
     }
 
+    func stop() {
+        audioService.stop()
+    }
+
     func makeHomeListModel() -> HomeListModel {
         HomeListModel(scriptService: scriptService)
     }

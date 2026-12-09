@@ -3,25 +3,28 @@ import SwiftUI
 @MainActor
 struct ContentView: View {
     private let composition: AppComposition
-    @State private var homeModel: HomeListModel
-    @State private var homeImportModel: HomeImportModel
-    @State private var router = NavigationRouter()
+    private let session: AccountSession
+    @State private var scene: AccountScene
 
     init(composition: AppComposition) {
-        self.composition = composition
-        _homeModel = State(initialValue: composition.makeHomeListModel())
-        _homeImportModel = State(initialValue: composition.makeHomeImportModel())
+        self.init(session: AccountSession(composition: composition))
+    }
+
+    init(session: AccountSession) {
+        self.session = session
+        self.composition = session.composition
+        _scene = State(initialValue: AccountScene(composition: session.composition))
     }
 
     var body: some View {
-        @Bindable var router = router
+        @Bindable var router = scene.router
 
         NavigationStack(path: $router.path) {
-            composition.makeHomeView(model: homeModel, importModel: homeImportModel)
+            composition.makeHomeView(model: scene.home, importModel: scene.importer)
                 .navigationDestination(for: Route.self) { route in
                     switch route {
                     case .home:
-                        composition.makeHomeView(model: homeModel, importModel: homeImportModel)
+                        composition.makeHomeView(model: scene.home, importModel: scene.importer)
                     case .scriptConfirm(let text, let title):
                         composition.makeScriptConfirmView(initialText: text, initialTitle: title)
                     case .memorization(let scriptId, let title):
@@ -30,6 +33,9 @@ struct ContentView: View {
                 }
         }
         .environment(router)
+        .environment(session)
+        .onAppear { session.register(scene) }
+        .onDisappear { session.unregister(scene) }
 #if DEBUG
         .overlay(alignment: .bottomTrailing) {
             if AppLaunchContext.usesIsolatedDependencies,
