@@ -157,6 +157,7 @@ final class FakeFeedbackStorage: ScriptManagementServiceProtocol {
     func updateLastViewedAt(forScriptId scriptId: Int64) async throws { fatalError("Unexpected update") }
     func updateScriptTitle(scriptId: Int64, newTitle: String) async throws { fatalError("Unexpected update") }
     func fetchAllFeedbackSummaries() async throws -> [FeedbackSummary] { fatalError("Unexpected read") }
+    func fetchFeedbackSnapshot(scriptId: Int64, summaryId: Int64?) async throws -> FeedbackSnapshot { fatalError("Unexpected read") }
     func fetchFeedbackSummaries(forScriptId scriptId: Int64) async throws -> [FeedbackSummary] {
         fatalError("Unexpected read")
     }

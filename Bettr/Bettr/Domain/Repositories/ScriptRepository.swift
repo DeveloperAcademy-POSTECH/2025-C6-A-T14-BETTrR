@@ -40,6 +40,51 @@ class ScriptRepository {
         }
     }
 
+    func fetchScriptWithSentences(id: Int64) async throws -> (script: Script, sentences: [Sentence]) {
+        try await dbQueue.read { db in
+            let script = try Self.requireScript(id: id, in: db)
+            let sentences = try Self.sentences(scriptId: id, in: db)
+            return (script, sentences)
+        }
+    }
+
+    func fetchScriptWithSentencesAndChunks(id: Int64) async throws -> (script: Script, sentences: [(sentence: Sentence, chunks: [Chunk])]) {
+        try await dbQueue.read { db in
+            let script = try Self.requireScript(id: id, in: db)
+            let sentences = try Self.sentences(scriptId: id, in: db)
+            let chunks = try Chunk.fetchAll(db, sql: """
+                SELECT * FROM chunk
+                WHERE sentenceId IN (SELECT id FROM sentence WHERE scriptId = ?)
+                ORDER BY sentenceId, orderIndex
+                """, arguments: [id])
+            let chunksBySentence = Dictionary(grouping: chunks, by: \.sentenceId)
+            return (script, sentences.map { sentence in
+                (sentence: sentence, chunks: sentence.id.flatMap { chunksBySentence[$0] } ?? [])
+            })
+        }
+    }
+
+    func fetchFeedbackSnapshot(scriptId: Int64, summaryId: Int64?) async throws -> FeedbackSnapshot {
+        try await dbQueue.read { db in
+            let script = try Self.requireScript(id: scriptId, in: db)
+            let sentences = try Self.sentences(scriptId: scriptId, in: db)
+            let summaries = try FeedbackSummary.filter(Column("scriptId") == scriptId).fetchAll(db)
+            let details: [FeedbackDetail]
+            if let summaryId {
+                details = try FeedbackDetail.fetchAll(db, sql: """
+                    SELECT * FROM feedback_detail WHERE feedbackSummaryId = ?
+                    AND feedbackSummaryId IN (SELECT id FROM feedback_summary WHERE scriptId = ?)
+                    """, arguments: [summaryId, scriptId])
+            } else {
+                details = try FeedbackDetail.fetchAll(db, sql: """
+                    SELECT * FROM feedback_detail
+                    WHERE feedbackSummaryId IN (SELECT id FROM feedback_summary WHERE scriptId = ?)
+                    """, arguments: [scriptId])
+            }
+            return FeedbackSnapshot(script: script, sentences: sentences, summaries: summaries, details: details)
+        }
+    }
+
     func deleteScript(id: Int64) async throws {
         try await dbQueue.write { db in
             if try Script.deleteOne(db, key: id) == false {
@@ -202,6 +247,17 @@ class ScriptRepository {
     }
 
     // MARK: - Private Methods
+    private nonisolated static func requireScript(id: Int64, in db: Database) throws -> Script {
+        guard let script = try Script.fetchOne(db, key: id) else {
+            throw ScriptRepositoryError.notFound(message: "Script with ID \(id) not found.")
+        }
+        return script
+    }
+
+    private nonisolated static func sentences(scriptId: Int64, in db: Database) throws -> [Sentence] {
+        try Sentence.filter(Column("scriptId") == scriptId).order(Column("orderIndex")).fetchAll(db)
+    }
+
     private nonisolated static func insertSentences(
         _ sentenceData: [SentenceData],
         scriptId: Int64,

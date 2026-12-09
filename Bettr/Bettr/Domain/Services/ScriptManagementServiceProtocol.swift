@@ -8,6 +8,14 @@
 import BettrAI
 import Foundation
 
+/// 본문과 피드백 관계를 같은 DB 읽기에서 가져온 결과입니다.
+struct FeedbackSnapshot {
+    let script: Script
+    let sentences: [Sentence]
+    let summaries: [FeedbackSummary]
+    let details: [FeedbackDetail]
+}
+
 /// 홈 목록은 조회와 삭제 계약만 사용합니다.
 @MainActor
 protocol HomeScriptServicing {
@@ -38,6 +46,8 @@ protocol ScriptManagementServiceProtocol: HomeScriptServicing {
     func fetchAllFeedbackSummaries() async throws -> [FeedbackSummary]
     func fetchFeedbackSummaries(forScriptId scriptId: Int64) async throws -> [FeedbackSummary]
     func fetchFeedbackDetails(forFeedbackSummaryId feedbackSummaryId: Int64) async throws -> [FeedbackDetail]
+    /// summaryId가 nil이면 이력 전체, 지정되면 해당 회차의 상세만 가져옵니다.
+    func fetchFeedbackSnapshot(scriptId: Int64, summaryId: Int64?) async throws -> FeedbackSnapshot
 
     // MARK: - Feedback Create
     func createFeedbackSummary(

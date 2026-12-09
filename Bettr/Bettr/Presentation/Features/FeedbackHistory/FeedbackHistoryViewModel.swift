@@ -62,7 +62,7 @@ class FeedbackHistoryViewModel {
         
         for attempt in 0...maxRetries {
             do {
-                let fetchedData = try await self.scriptService.fetchScriptWithSentences(id: scriptId)
+                let fetchedData = try await self.scriptService.fetchFeedbackSnapshot(scriptId: scriptId, summaryId: nil)
                 let script = fetchedData.script
                 let sentences = fetchedData.sentences
                 
@@ -71,12 +71,12 @@ class FeedbackHistoryViewModel {
                     .sorted { $0.orderIndex < $1.orderIndex }
                     .map { $0.englishText }
                 
-                let fetchedFeedbackSummaries = try await self.scriptService.fetchFeedbackSummaries(forScriptId: scriptId)
+                let fetchedFeedbackSummaries = fetchedData.summaries
                 let allFeedbackSummariesSorted = fetchedFeedbackSummaries.sorted { $0.createdAt > $1.createdAt }
                 
                 let recentFeedbackSummaries = Array(allFeedbackSummariesSorted.prefix(5))
                 
-                let allFeedbackDetails = try await self.fetchAllFeedbackDetails(from: allFeedbackSummariesSorted)
+                let allFeedbackDetails = fetchedData.details
                 
                 let frequentlyWrongWords = calculateTopWrongWords(from: allFeedbackDetails)
                 
@@ -121,27 +121,6 @@ class FeedbackHistoryViewModel {
     }
     
     // MARK: - Private Helpers
-    
-    /// 주어진 FeedbackSummary 목록에 대한 상세 정보를 비동기로 가져옴
-    private func fetchAllFeedbackDetails(from feedbackSummaries: [FeedbackSummary]) async throws -> [FeedbackDetail] {
-        return try await withThrowingTaskGroup(
-            of: [FeedbackDetail].self,
-            returning: [FeedbackDetail].self
-        ) { taskGroup in
-            
-            for summary in feedbackSummaries {
-                if let summaryId = summary.id {
-                    taskGroup.addTask {
-                        return try await self.scriptService.fetchFeedbackDetails(forFeedbackSummaryId: summaryId)
-                    }
-                }
-            }
-            
-            return try await taskGroup.reduce(into: [FeedbackDetail]()) { accumulator, details in
-                accumulator.append(contentsOf: details)
-            }
-        }
-    }
     
     /// FeedbackDetail에서 틀린 단어를 집계하는 헬퍼 함수
     private func calculateTopWrongWords(from details: [FeedbackDetail]) -> [WrongWordCount] {

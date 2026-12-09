@@ -49,14 +49,10 @@ class FeedbackResultViewModel {
         
         for attempt in 0...maxRetries {
             do {
-                async let scriptDataTask = scriptManagementService.fetchScriptWithSentences(id: self.scriptId)
-                
-                async let summariesTask = scriptManagementService.fetchFeedbackSummaries(forScriptId: self.scriptId)
-                async let detailsTask = scriptManagementService.fetchFeedbackDetails(forFeedbackSummaryId: self.targetSummaryId)
-                
-                let originalScriptData = try await scriptDataTask
-                let summaries = try await summariesTask.sorted(by: { $0.createdAt < $1.createdAt })
-                let feedbackDetails = try await detailsTask
+                let snapshot = try await scriptManagementService.fetchFeedbackSnapshot(
+                    scriptId: scriptId, summaryId: targetSummaryId
+                )
+                let summaries = snapshot.summaries.sorted(by: { $0.createdAt < $1.createdAt })
                 
                 guard let index = summaries.firstIndex(where: { $0.id == self.targetSummaryId }),
                       let summary = summaries[safe: index] else {
@@ -67,10 +63,10 @@ class FeedbackResultViewModel {
                 
                 self.resultModel = self.processor.reconstructResult(
                     fromHistory: summary,
-                    scriptTitle: originalScriptData.script.title,
+                    scriptTitle: snapshot.script.title,
                     feedbackNumber: calculatedFeedbackNumber,
-                    details: feedbackDetails,
-                    sentences: originalScriptData.sentences
+                    details: snapshot.details,
+                    sentences: snapshot.sentences
                 )
                 
                 self.currentError = nil
