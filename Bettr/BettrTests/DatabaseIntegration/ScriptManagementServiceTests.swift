@@ -419,6 +419,52 @@ final class ScriptManagementServiceTests: XCTestCase {
 
     // MARK: - Script Read with Relations Tests
 
+    @MainActor
+    func test_feedbackSnapshot_filtersDetailsByScriptAndSelectedSummary() async throws {
+        let data = ScriptData(title: "Snapshot", sentences: [
+            SentenceData(orderIndex: 0, englishText: "Hello", koreanText: "안녕", chunks: [
+                ChunkData(orderIndex: 0, englishText: "Hello", koreanText: "안녕")
+            ])
+        ])
+        let first = try await sut.createScript(scriptData: data)
+        let second = try await sut.createScript(scriptData: data)
+        let firstID = try XCTUnwrap(first.id)
+        let secondID = try XCTUnwrap(second.id)
+
+        func saveSummary(_ scriptID: Int64, word: String) async throws -> FeedbackSummary {
+            try await sut.createFeedbackSummary(
+                scriptId: scriptID, accuracy: 0, missingWordCount: 1, addedWordCount: 0,
+                replacedWordCount: 0, practiceDuration: 1,
+                feedbackDetailsData: [(.missing(expected: word), word, 0, 0)]
+            )
+        }
+        let one = try await saveSummary(firstID, word: "one")
+        _ = try await saveSummary(firstID, word: "two")
+        let other = try await saveSummary(secondID, word: "other")
+
+        let history = try await sut.fetchFeedbackSnapshot(scriptId: firstID, summaryId: nil)
+        XCTAssertEqual(history.script.id, firstID)
+        XCTAssertEqual(history.sentences.map(\.englishText), ["Hello"])
+        XCTAssertEqual(history.summaries.count, 2)
+        XCTAssertEqual(Set(history.details.compactMap(\.wordDiffExpected)), Set(["one", "two"]))
+
+        let result = try await sut.fetchFeedbackSnapshot(scriptId: firstID, summaryId: try XCTUnwrap(one.id))
+        XCTAssertEqual(result.summaries.count, 2)
+        XCTAssertEqual(result.details.compactMap(\.wordDiffExpected), ["one"])
+
+        let foreignResult = try await sut.fetchFeedbackSnapshot(scriptId: firstID, summaryId: try XCTUnwrap(other.id))
+        XCTAssertTrue(foreignResult.details.isEmpty)
+        XCTAssertFalse(foreignResult.summaries.contains { $0.id == other.id })
+
+        try await sut.deleteScript(id: firstID)
+        do {
+            _ = try await sut.fetchFeedbackSnapshot(scriptId: firstID, summaryId: nil)
+            XCTFail("Expected deleted script to be missing")
+        } catch {
+            XCTAssertTrue((error as? ScriptRepositoryError)?.isNotFoundError == true)
+        }
+    }
+
     func test_fetchScriptWithSentences_whenScriptExistsWithSentences_thenReturnsScriptAndSentences() async throws {
         // Given: 여러 문장을 포함한 Script가 존재할 때
         let scriptData = ScriptData(

@@ -47,6 +47,9 @@ final class MemorizationViewModel {
     /// `activeLoadID`가 일치하는 마지막 요청의 결과만 상태에 반영됩니다.
     private var loadTask: Task<Void, Never>?
     private var activeLoadID: UUID?
+    private var observation: ScriptObservation?
+    private var observationID: UUID?
+    private(set) var scriptWasDeleted = false
 
     private enum Visit {
         case unopened, pending, recorded
@@ -72,14 +75,65 @@ final class MemorizationViewModel {
     
     @MainActor
     func onAppear() {
+        guard !scriptWasDeleted else { return }
         if visit == .unopened { visit = .pending }
-        startLoading()
+        startLoading(observe: true)
     }
     
     @MainActor
-    func onDisappear() {
+    func onDisappear(keepObserving: Bool = false) {
+        if !keepObserving { stopObserving() }
         cancelLoading()
         audioService.stop()
+    }
+
+    @MainActor
+    private func startObserving() {
+        guard !scriptWasDeleted else { return }
+        stopObserving()
+        let id = UUID()
+        observationID = id
+        observation = scriptService.observeScript(id: scriptId) { [weak self] snapshot in
+            guard let self, self.observationID == id, !self.scriptWasDeleted else { return }
+            guard let snapshot else {
+                self.scriptWasDeleted = true
+                self.stopObserving()
+                self.cancelLoading()
+                self.scriptData = nil
+                self.uiState.showFeedbackModal = false
+                self.audioService.stop()
+                return
+            }
+            self.cancelLoading()
+            self.apply(snapshot, updateTitle: !self.isSavingTitle)
+            self.currentError = nil
+            if self.visit == .pending {
+                self.visit = .recorded
+                Task { await self.recordVisit() }
+            }
+        } onError: { [weak self] error in
+            guard let self, self.observationID == id, !self.scriptWasDeleted else { return }
+            if self.activeLoadID == nil { self.currentError = error.toAppError() }
+        }
+    }
+
+    @MainActor
+    private func stopObserving() {
+        observationID = nil
+        observation?.cancel()
+        observation = nil
+    }
+
+    private func apply(_ snapshot: ScriptContentSnapshot, updateTitle: Bool) {
+        let sentences = snapshot.sentences.map { sentence, chunks in
+            SentenceData(sentence: sentence, chunks: chunks.map { ChunkData(chunk: $0) })
+        }
+        if let existing = scriptData, existing.sentences != sentences {
+            audioService.stop()
+            interactionState.clearAllHiddenStates()
+        }
+        if updateTitle { currentTitle = snapshot.script.title }
+        scriptData = ScriptData(title: currentTitle, sentences: sentences)
     }
     
     // MARK: - User Intents & UI Handlers
@@ -88,15 +142,21 @@ final class MemorizationViewModel {
         guard scriptData != nil, !isSavingTitle, !title.isEmpty, title != currentTitle else { return }
         isSavingTitle = true
         showsTitleSaveError = false
-        defer { isSavingTitle = false }
+        defer {
+            isSavingTitle = false
+            // 저장 전에 만들어진 관찰 결과가 저장 후 제목을 되돌리지 못하게 합니다.
+            if observationID != nil, !scriptWasDeleted { startObserving() }
+        }
 
         do {
             try await scriptService.updateScriptTitle(scriptId: scriptId, newTitle: title)
+            guard !scriptWasDeleted else { return }
             titleSaveRevision += 1
             currentTitle = title
             scriptData?.title = title
             failedTitleDraft = nil
         } catch {
+            guard !scriptWasDeleted else { return }
             AppLog.database.error("스크립트 제목 저장 실패")
             failedTitleDraft = title
             showsTitleSaveError = true
@@ -250,9 +310,11 @@ final class MemorizationViewModel {
     
     /// 이전 로딩을 취소하고 새 로딩을 시작합니다. (진입·다시 시도)
     @MainActor
-    func startLoading() {
+    func startLoading(observe: Bool = false) {
+        guard !scriptWasDeleted else { return }
         loadTask?.cancel()
         loadTask = Task { await loadScriptById() }
+        if observe || observationID != nil { startObserving() }
     }
     
     /// 진행 중인 로딩의 소유권을 종료합니다. 이후 도착하는 결과는 상태에 반영되지 않습니다.
@@ -290,20 +352,8 @@ final class MemorizationViewModel {
                 let fetchedData = try await scriptService.fetchScriptWithSentencesAndChunks(id: scriptId)
                 guard isActive() else { return }
                 
-                let sentenceDataList: [SentenceData] = fetchedData.sentences.map { (sentence, chunks) in
-                    let chunkDataList = chunks.map { ChunkData(chunk: $0) }
-                    
-                    return SentenceData(sentence: sentence, chunks: chunkDataList)
-                }
-                
                 // 제목 커밋보다 먼저 시작한 조회가 저장된 제목을 덮지 않도록 합니다.
-                if titleRevisionAtFetch == titleSaveRevision {
-                    currentTitle = fetchedData.script.title
-                }
-                self.scriptData = ScriptData(
-                    title: currentTitle,
-                    sentences: sentenceDataList
-                )
+                apply(fetchedData, updateTitle: titleRevisionAtFetch == titleSaveRevision && !isSavingTitle)
                 
                 currentError = nil
                 await recordVisitIfNeeded()
@@ -340,6 +390,11 @@ final class MemorizationViewModel {
     private func recordVisitIfNeeded() async {
         guard visit == .pending else { return }
         visit = .recorded
+        await recordVisit()
+    }
+
+    private func recordVisit() async {
+        guard !scriptWasDeleted else { return }
         do {
             try await scriptService.updateLastViewedAt(forScriptId: scriptId)
         } catch {

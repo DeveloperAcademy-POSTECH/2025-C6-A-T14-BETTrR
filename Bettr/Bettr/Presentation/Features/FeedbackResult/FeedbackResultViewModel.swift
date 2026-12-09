@@ -23,6 +23,7 @@ class FeedbackResultViewModel {
     private let targetSummaryId: Int64
     private let scriptManagementService: ScriptManagementServiceProtocol
     private let processor: FeedbackResultProcessor
+    private var activeLoadID: UUID?
     
     // MARK: - Initializer
     
@@ -41,22 +42,27 @@ class FeedbackResultViewModel {
     // MARK: - Core Logic (Data Loading & Reconstruction)
     
     func loadFeedbackData() async {
+        guard !Task.isCancelled else { return }
+        let loadID = UUID()
+        activeLoadID = loadID
         self.isLoading = true
         self.currentError = nil
         
         let maxRetries = 2
-        defer { self.isLoading = false }
+        defer {
+            if activeLoadID == loadID {
+                activeLoadID = nil
+                self.isLoading = false
+            }
+        }
         
         for attempt in 0...maxRetries {
             do {
-                async let scriptDataTask = scriptManagementService.fetchScriptWithSentences(id: self.scriptId)
-                
-                async let summariesTask = scriptManagementService.fetchFeedbackSummaries(forScriptId: self.scriptId)
-                async let detailsTask = scriptManagementService.fetchFeedbackDetails(forFeedbackSummaryId: self.targetSummaryId)
-                
-                let originalScriptData = try await scriptDataTask
-                let summaries = try await summariesTask.sorted(by: { $0.createdAt < $1.createdAt })
-                let feedbackDetails = try await detailsTask
+                let snapshot = try await scriptManagementService.fetchFeedbackSnapshot(
+                    scriptId: scriptId, summaryId: targetSummaryId
+                )
+                guard activeLoadID == loadID, !Task.isCancelled else { return }
+                let summaries = snapshot.summaries.sorted(by: { $0.createdAt < $1.createdAt })
                 
                 guard let index = summaries.firstIndex(where: { $0.id == self.targetSummaryId }),
                       let summary = summaries[safe: index] else {
@@ -67,16 +73,17 @@ class FeedbackResultViewModel {
                 
                 self.resultModel = self.processor.reconstructResult(
                     fromHistory: summary,
-                    scriptTitle: originalScriptData.script.title,
+                    scriptTitle: snapshot.script.title,
                     feedbackNumber: calculatedFeedbackNumber,
-                    details: feedbackDetails,
-                    sentences: originalScriptData.sentences
+                    details: snapshot.details,
+                    sentences: snapshot.sentences
                 )
                 
                 self.currentError = nil
                 return
                 
             } catch {
+                guard activeLoadID == loadID, !Task.isCancelled, !(error is CancellationError) else { return }
                 let appError = error.toAppError()
                 
                 if !appError.isRetryable || attempt == maxRetries {
@@ -85,8 +92,15 @@ class FeedbackResultViewModel {
                 }
                 
                 let delaySeconds = UInt64(pow(2, Double(attempt)))
-                try? await Task.sleep(nanoseconds: delaySeconds * 1_000_000_000)
+                do {
+                    try await Task.sleep(nanoseconds: delaySeconds * 1_000_000_000)
+                } catch { return }
             }
         }
+    }
+
+    func cancelLoading() {
+        activeLoadID = nil
+        isLoading = false
     }
 }

@@ -40,6 +40,67 @@ class ScriptRepository {
         }
     }
 
+    func fetchScriptWithSentences(id: Int64) async throws -> (script: Script, sentences: [Sentence]) {
+        try await dbQueue.read { db in
+            let script = try Self.requireScript(id: id, in: db)
+            let sentences = try Self.sentences(scriptId: id, in: db)
+            return (script, sentences)
+        }
+    }
+
+    func fetchScriptWithSentencesAndChunks(id: Int64) async throws -> (script: Script, sentences: [(sentence: Sentence, chunks: [Chunk])]) {
+        try await dbQueue.read { db in
+            guard let result = try Self.scriptContent(id: id, in: db) else {
+                throw ScriptRepositoryError.notFound(message: "Script with ID \(id) not found.")
+            }
+            return result
+        }
+    }
+
+    @MainActor
+    func observeScripts(
+        onChange: @escaping @MainActor ([Script]) -> Void,
+        onError: @escaping @MainActor (Error) -> Void
+    ) -> ScriptObservation {
+        let cancellable = ValueObservation.tracking { db in
+            try Script.fetchAll(db)
+        }.start(in: dbQueue, onError: onError, onChange: onChange)
+        return ScriptObservation { cancellable.cancel() }
+    }
+
+    @MainActor
+    func observeScript(
+        id: Int64,
+        onChange: @escaping @MainActor (ScriptContentSnapshot?) -> Void,
+        onError: @escaping @MainActor (Error) -> Void
+    ) -> ScriptObservation {
+        let cancellable = ValueObservation.tracking { db in
+            try Self.scriptContent(id: id, in: db)
+        }.start(in: dbQueue, onError: onError, onChange: onChange)
+        return ScriptObservation { cancellable.cancel() }
+    }
+
+    func fetchFeedbackSnapshot(scriptId: Int64, summaryId: Int64?) async throws -> FeedbackSnapshot {
+        try await dbQueue.read { db in
+            let script = try Self.requireScript(id: scriptId, in: db)
+            let sentences = try Self.sentences(scriptId: scriptId, in: db)
+            let summaries = try FeedbackSummary.filter(Column("scriptId") == scriptId).fetchAll(db)
+            let details: [FeedbackDetail]
+            if let summaryId {
+                details = try FeedbackDetail.fetchAll(db, sql: """
+                    SELECT * FROM feedback_detail WHERE feedbackSummaryId = ?
+                    AND feedbackSummaryId IN (SELECT id FROM feedback_summary WHERE scriptId = ?)
+                    """, arguments: [summaryId, scriptId])
+            } else {
+                details = try FeedbackDetail.fetchAll(db, sql: """
+                    SELECT * FROM feedback_detail
+                    WHERE feedbackSummaryId IN (SELECT id FROM feedback_summary WHERE scriptId = ?)
+                    """, arguments: [scriptId])
+            }
+            return FeedbackSnapshot(script: script, sentences: sentences, summaries: summaries, details: details)
+        }
+    }
+
     func deleteScript(id: Int64) async throws {
         try await dbQueue.write { db in
             if try Script.deleteOne(db, key: id) == false {
@@ -202,6 +263,31 @@ class ScriptRepository {
     }
 
     // MARK: - Private Methods
+    private nonisolated static func scriptContent(id: Int64, in db: Database) throws -> ScriptContentSnapshot? {
+        guard let script = try Script.fetchOne(db, key: id) else { return nil }
+        let sentences = try Self.sentences(scriptId: id, in: db)
+        let chunks = try Chunk.fetchAll(db, sql: """
+            SELECT * FROM chunk
+            WHERE sentenceId IN (SELECT id FROM sentence WHERE scriptId = ?)
+            ORDER BY sentenceId, orderIndex
+            """, arguments: [id])
+        let chunksBySentence = Dictionary(grouping: chunks, by: \.sentenceId)
+        return (script, sentences.map { sentence in
+            (sentence: sentence, chunks: sentence.id.flatMap { chunksBySentence[$0] } ?? [])
+        })
+    }
+
+    private nonisolated static func requireScript(id: Int64, in db: Database) throws -> Script {
+        guard let script = try Script.fetchOne(db, key: id) else {
+            throw ScriptRepositoryError.notFound(message: "Script with ID \(id) not found.")
+        }
+        return script
+    }
+
+    private nonisolated static func sentences(scriptId: Int64, in db: Database) throws -> [Sentence] {
+        try Sentence.filter(Column("scriptId") == scriptId).order(Column("orderIndex")).fetchAll(db)
+    }
+
     private nonisolated static func insertSentences(
         _ sentenceData: [SentenceData],
         scriptId: Int64,

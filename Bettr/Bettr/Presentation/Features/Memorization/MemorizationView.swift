@@ -7,6 +7,7 @@
 import SwiftUI
 
 struct MemorizationView: View {
+    @Environment(NavigationRouter.self) private var router
     
     @State var viewModel: MemorizationViewModel
     @State var wordListViewModel: WordListViewModel
@@ -60,13 +61,23 @@ struct MemorizationView: View {
         }
         .onAppear {
             viewModel.onAppear()
+            if viewModel.scriptWasDeleted { router.reset() }
         }
         .task(id: wordLoadRequest) {
             await wordListViewModel.loadWords()
         }
         .onDisappear {
             wordListViewModel.cancelLoading()
-            viewModel.onDisappear()
+            viewModel.onDisappear(keepObserving: viewModel.uiState.showFeedbackModal)
+        }
+        .onChange(of: viewModel.scriptWasDeleted) { _, deleted in
+            guard deleted else { return }
+            wordListViewModel.cancelLoading()
+            modalRouter.reset()
+            router.reset()
+        }
+        .onChange(of: viewModel.uiState.showFeedbackModal) { _, showing in
+            if !showing { modalRouter.reset() }
         }
         .alert("제목을 저장하지 못했습니다", isPresented: $viewModel.showsTitleSaveError, presenting: viewModel.failedTitleDraft) { draft in
             Button("다시 저장") {
@@ -87,13 +98,13 @@ struct MemorizationView: View {
             ProgressView()
         } else if let error = viewModel.currentError { // 에러
             ErrorView(error: error) {
-                viewModel.startLoading() // 다시 시도
+                viewModel.startLoading(observe: true) // 다시 시도
             }
         } else if viewModel.scriptData != nil { // 성공
             successView
         } else { // 예외 케이스: 로딩도 아니고, 에러도 아닌데, 데이터도 없는 경우
             ErrorView(error: .unknown("데이터를 불러오지 못했습니다.")) {
-                viewModel.startLoading()
+                viewModel.startLoading(observe: true)
             }
         }
     }

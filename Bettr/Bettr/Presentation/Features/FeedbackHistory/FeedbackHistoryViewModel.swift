@@ -19,6 +19,8 @@ class FeedbackHistoryViewModel {
     private(set) var currentTitle = "Loading..."
     var isLoading = true
     var currentError: AppError? = nil
+    private var loadTask: Task<Void, Never>?
+    private var activeLoadID: UUID?
     
     // MARK: - Initialization
     
@@ -34,35 +36,54 @@ class FeedbackHistoryViewModel {
     
     @MainActor
     func onAppear() {
-        Task {
-            await loadFeedbackHistory()
-        }
+        startLoading()
+    }
+
+    @MainActor
+    func onDisappear() {
+        loadTask?.cancel()
+        loadTask = nil
+        activeLoadID = nil
+        isLoading = false
     }
     
     @MainActor
     func retryLoadData() {
         self.feedbackHistoryData = nil
         self.currentTitle = "Loading..."
-        Task {
-            await loadFeedbackHistory()
-        }
+        startLoading()
+    }
+
+    @MainActor
+    private func startLoading() {
+        loadTask?.cancel()
+        let id = UUID()
+        activeLoadID = id
+        loadTask = Task { await loadFeedbackHistory(id: id) }
     }
     
     // MARK: - Private Methods
     
     @MainActor
-    private func loadFeedbackHistory() async {
+    private func loadFeedbackHistory(id: UUID) async {
+        guard activeLoadID == id, !Task.isCancelled else { return }
         self.isLoading = true
         self.currentError = nil
         
         let scriptId = self.scriptId
         let maxRetries = 2
         
-        defer { self.isLoading = false }
+        defer {
+            if activeLoadID == id {
+                activeLoadID = nil
+                self.isLoading = false
+            }
+        }
         
         for attempt in 0...maxRetries {
             do {
-                let fetchedData = try await self.scriptService.fetchScriptWithSentences(id: scriptId)
+                let fetchedData = try await self.scriptService.fetchFeedbackSnapshot(scriptId: scriptId, summaryId: nil)
+                guard activeLoadID == id, !Task.isCancelled else { return }
                 let script = fetchedData.script
                 let sentences = fetchedData.sentences
                 
@@ -71,12 +92,12 @@ class FeedbackHistoryViewModel {
                     .sorted { $0.orderIndex < $1.orderIndex }
                     .map { $0.englishText }
                 
-                let fetchedFeedbackSummaries = try await self.scriptService.fetchFeedbackSummaries(forScriptId: scriptId)
+                let fetchedFeedbackSummaries = fetchedData.summaries
                 let allFeedbackSummariesSorted = fetchedFeedbackSummaries.sorted { $0.createdAt > $1.createdAt }
                 
                 let recentFeedbackSummaries = Array(allFeedbackSummariesSorted.prefix(5))
                 
-                let allFeedbackDetails = try await self.fetchAllFeedbackDetails(from: allFeedbackSummariesSorted)
+                let allFeedbackDetails = fetchedData.details
                 
                 let frequentlyWrongWords = calculateTopWrongWords(from: allFeedbackDetails)
                 
@@ -96,6 +117,7 @@ class FeedbackHistoryViewModel {
                 return
                 
             } catch {
+                guard activeLoadID == id, !Task.isCancelled, !(error is CancellationError) else { return }
                 let appError = error.toAppError()
                 AppLog.database.error("피드백 기록 불러오기 실패")
                 
@@ -113,7 +135,6 @@ class FeedbackHistoryViewModel {
                     let delaySeconds = UInt64(pow(2, Double(attempt)))
                     try await Task.sleep(nanoseconds: delaySeconds * 1_000_000_000)
                 } catch {
-                    self.currentError = .unknown("작업이 취소되었습니다.")
                     return
                 }
             }
@@ -121,27 +142,6 @@ class FeedbackHistoryViewModel {
     }
     
     // MARK: - Private Helpers
-    
-    /// 주어진 FeedbackSummary 목록에 대한 상세 정보를 비동기로 가져옴
-    private func fetchAllFeedbackDetails(from feedbackSummaries: [FeedbackSummary]) async throws -> [FeedbackDetail] {
-        return try await withThrowingTaskGroup(
-            of: [FeedbackDetail].self,
-            returning: [FeedbackDetail].self
-        ) { taskGroup in
-            
-            for summary in feedbackSummaries {
-                if let summaryId = summary.id {
-                    taskGroup.addTask {
-                        return try await self.scriptService.fetchFeedbackDetails(forFeedbackSummaryId: summaryId)
-                    }
-                }
-            }
-            
-            return try await taskGroup.reduce(into: [FeedbackDetail]()) { accumulator, details in
-                accumulator.append(contentsOf: details)
-            }
-        }
-    }
     
     /// FeedbackDetail에서 틀린 단어를 집계하는 헬퍼 함수
     private func calculateTopWrongWords(from details: [FeedbackDetail]) -> [WrongWordCount] {

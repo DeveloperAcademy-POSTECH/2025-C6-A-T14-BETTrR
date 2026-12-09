@@ -8,11 +8,40 @@
 import BettrAI
 import Foundation
 
+/// 본문과 피드백 관계를 같은 DB 읽기에서 가져온 결과입니다.
+struct FeedbackSnapshot {
+    let script: Script
+    let sentences: [Sentence]
+    let summaries: [FeedbackSummary]
+    let details: [FeedbackDetail]
+}
+
+typealias ScriptContentSnapshot = (script: Script, sentences: [(sentence: Sentence, chunks: [Chunk])])
+
+/// 화면 수명이 끝나면 관찰을 명시적으로 해제합니다.
+@MainActor
+final class ScriptObservation {
+    private var cancelAction: (() -> Void)?
+
+    init(cancel: @escaping () -> Void) {
+        cancelAction = cancel
+    }
+
+    func cancel() {
+        cancelAction?()
+        cancelAction = nil
+    }
+}
+
 /// 홈 목록은 조회와 삭제 계약만 사용합니다.
 @MainActor
 protocol HomeScriptServicing {
     func fetchAllScripts() async throws -> [Script]
     func deleteScript(id: Int64) async throws
+    func observeScripts(
+        onChange: @escaping @MainActor ([Script]) -> Void,
+        onError: @escaping @MainActor (Error) -> Void
+    ) -> ScriptObservation
 }
 
 /// UI 호출은 MainActor에서 시작하며, DB 작업은 GRDB queue에 위임합니다.
@@ -29,6 +58,11 @@ protocol ScriptManagementServiceProtocol: HomeScriptServicing {
     // MARK: - Script Read with Relations
     func fetchScriptWithSentences(id: Int64) async throws -> (script: Script, sentences: [Sentence])
     func fetchScriptWithSentencesAndChunks(id: Int64) async throws -> (script: Script, sentences: [(sentence: Sentence, chunks: [Chunk])])
+    func observeScript(
+        id: Int64,
+        onChange: @escaping @MainActor (ScriptContentSnapshot?) -> Void,
+        onError: @escaping @MainActor (Error) -> Void
+    ) -> ScriptObservation
 
     // MARK: - Script Update
     func updateLastViewedAt(forScriptId scriptId: Int64) async throws
@@ -38,6 +72,8 @@ protocol ScriptManagementServiceProtocol: HomeScriptServicing {
     func fetchAllFeedbackSummaries() async throws -> [FeedbackSummary]
     func fetchFeedbackSummaries(forScriptId scriptId: Int64) async throws -> [FeedbackSummary]
     func fetchFeedbackDetails(forFeedbackSummaryId feedbackSummaryId: Int64) async throws -> [FeedbackDetail]
+    /// summaryId가 nil이면 이력 전체, 지정되면 해당 회차의 상세만 가져옵니다.
+    func fetchFeedbackSnapshot(scriptId: Int64, summaryId: Int64?) async throws -> FeedbackSnapshot
 
     // MARK: - Feedback Create
     func createFeedbackSummary(

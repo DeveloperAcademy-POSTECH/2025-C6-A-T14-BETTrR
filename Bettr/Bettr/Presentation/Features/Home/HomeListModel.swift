@@ -9,16 +9,62 @@ final class HomeListModel {
     private(set) var isLoading = false
     private(set) var isDeleting = false
     private(set) var errorMessage: String?
+    private var deletionErrorMessage: String?
 
     private let scriptService: any HomeScriptServicing
     private var activeRequestID: UUID?
+    private var observation: ScriptObservation?
+    private var observationID: UUID?
+    private var wantsObservation = false
 
     init(scriptService: any HomeScriptServicing) {
         self.scriptService = scriptService
     }
 
+    func startObserving() {
+        wantsObservation = true
+        if !isDeleting { restartObservation() }
+    }
+
+    private func restartObservation() {
+        observationID = nil
+        observation?.cancel()
+        observation = nil
+        isLoading = scripts == nil
+        errorMessage = deletionErrorMessage
+        let id = UUID()
+        observationID = id
+        activeRequestID = nil
+        observation = scriptService.observeScripts { [weak self] scripts in
+            guard let self, self.observationID == id, !self.isDeleting else { return }
+            // 관찰 결과보다 먼저 시작한 수동 조회가 최신 목록을 덮지 못하게 합니다.
+            self.activeRequestID = nil
+            self.isLoading = false
+            self.errorMessage = self.deletionErrorMessage
+            self.scripts = scripts.sorted { $0.lastViewedAt > $1.lastViewedAt }
+        } onError: { [weak self] _ in
+            guard let self, self.observationID == id else { return }
+            self.isLoading = false
+            self.errorMessage = "스크립트 목록을 불러오지 못했습니다. 다시 시도해 주세요."
+        }
+    }
+
+    func stopObserving() {
+        wantsObservation = false
+        observationID = nil
+        observation?.cancel()
+        observation = nil
+        activeRequestID = nil
+        isLoading = false
+    }
+
     func refresh() async {
         guard !isDeleting, !Task.isCancelled else { return }
+        deletionErrorMessage = nil
+        if wantsObservation {
+            restartObservation()
+            return
+        }
         await loadScripts()
     }
 
@@ -55,17 +101,28 @@ final class HomeListModel {
         isLoading = false
         isDeleting = true
         errorMessage = nil
-        defer { isDeleting = false }
+        deletionErrorMessage = nil
+        let deletionStartedWhileObserving = wantsObservation
+        if wantsObservation {
+            observationID = nil
+            observation?.cancel()
+            observation = nil
+        }
+        defer {
+            isDeleting = false
+            if wantsObservation { restartObservation() }
+        }
 
         do {
             try await scriptService.deleteScript(id: id)
             // DB 삭제 성공은 이후 조회 실패나 취소와 무관하게 목록에 반영합니다.
             scripts?.removeAll { $0.id == id }
-            await loadScripts()
+            if !deletionStartedWhileObserving { await loadScripts() }
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             AppLog.database.error("스크립트 삭제 실패")
-            errorMessage = "스크립트를 삭제하지 못했습니다. 다시 시도해 주세요."
+            deletionErrorMessage = "스크립트를 삭제하지 못했습니다. 다시 시도해 주세요."
+            errorMessage = deletionErrorMessage
         }
     }
 }

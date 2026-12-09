@@ -69,12 +69,44 @@ final class FakeMemorizationStorage: ScriptManagementServiceProtocol {
     private(set) var viewedScriptIDs: [Int64] = []
     private(set) var submittedTitles: [String] = []
     var titleSaveError: Error?
+    var onFetchStarted: (() -> Void)?
     private var pending: [Int: CheckedContinuation<FetchedMemorizationScript, Error>] = [:]
+    private(set) var observations: [@MainActor (ScriptContentSnapshot?) -> Void] = []
+    private(set) var observationErrors: [@MainActor (Error) -> Void] = []
+    private(set) var cancelledObservations: [Int] = []
+    private(set) var feedbackRequests: [(Int64, Int64?)] = []
+    private var pendingFeedback: [Int: CheckedContinuation<FeedbackSnapshot, Error>] = [:]
+
+    func observeScript(id: Int64, onChange: @escaping @MainActor (ScriptContentSnapshot?) -> Void,
+                       onError: @escaping @MainActor (Error) -> Void) -> ScriptObservation {
+        let index = observations.count
+        observations.append(onChange)
+        observationErrors.append(onError)
+        return ScriptObservation { [weak self] in self?.cancelledObservations.append(index) }
+    }
+
+    func observeScripts(onChange: @escaping @MainActor ([Script]) -> Void,
+                        onError: @escaping @MainActor (Error) -> Void) -> ScriptObservation {
+        fatalError("Unexpected observation")
+    }
+
+    func emit(_ index: Int, title: String, sentenceTexts: [String]) {
+        let script = Script(id: 1, title: title, createdAt: Date(timeIntervalSince1970: 0), lastViewedAt: Date(timeIntervalSince1970: 0))
+        let sentences = sentenceTexts.enumerated().map { offset, text in
+            (sentence: Sentence(id: Int64(offset + 1), scriptId: 1, orderIndex: offset, englishText: text, koreanText: ""), chunks: [Chunk]())
+        }
+        observations[index]((script: script, sentences: sentences))
+    }
+
+    func emitDeletion(_ index: Int) { observations[index](nil) }
 
     func fetchScriptWithSentencesAndChunks(id: Int64) async throws -> FetchedMemorizationScript {
         let index = fetchCount
         fetchCount += 1
-        return try await withCheckedThrowingContinuation { pending[index] = $0 }
+        return try await withCheckedThrowingContinuation {
+            pending[index] = $0
+            onFetchStarted?()
+        }
     }
 
     func complete(_ index: Int, title: String, sentenceTexts: [String]) {
@@ -104,6 +136,22 @@ final class FakeMemorizationStorage: ScriptManagementServiceProtocol {
         if let titleSaveError { throw titleSaveError }
     }
     func fetchAllFeedbackSummaries() async throws -> [FeedbackSummary] { fatalError("Unexpected read") }
+    func fetchFeedbackSnapshot(scriptId: Int64, summaryId: Int64?) async throws -> FeedbackSnapshot {
+        let index = feedbackRequests.count
+        feedbackRequests.append((scriptId, summaryId))
+        return try await withCheckedThrowingContinuation { pendingFeedback[index] = $0 }
+    }
+
+    func completeFeedback(_ index: Int, title: String) {
+        let date = Date(timeIntervalSince1970: 0)
+        let script = Script(id: 1, title: title, createdAt: date, lastViewedAt: date)
+        let sentence = Sentence(id: 1, scriptId: 1, orderIndex: 0, englishText: title, koreanText: "")
+        let summary = FeedbackSummary(id: 42, scriptId: 1, accuracy: 1, missingWordCount: 0,
+                                      addedWordCount: 0, replacedWordCount: 0, practiceDuration: 1, createdAt: date)
+        pendingFeedback.removeValue(forKey: index)?.resume(returning: FeedbackSnapshot(
+            script: script, sentences: [sentence], summaries: [summary], details: []
+        ))
+    }
     func fetchFeedbackSummaries(forScriptId scriptId: Int64) async throws -> [FeedbackSummary] {
         fatalError("Unexpected read")
     }

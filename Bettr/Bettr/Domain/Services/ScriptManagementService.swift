@@ -26,30 +26,29 @@ class ScriptManagementService: ScriptManagementServiceProtocol {
     func fetchAllScripts() async throws -> [Script] {
         return try await scriptRepository.fetchAllScripts()
     }
+
+    func observeScripts(
+        onChange: @escaping @MainActor ([Script]) -> Void,
+        onError: @escaping @MainActor (Error) -> Void
+    ) -> ScriptObservation {
+        scriptRepository.observeScripts(onChange: onChange, onError: onError)
+    }
+
+    func observeScript(
+        id: Int64,
+        onChange: @escaping @MainActor (ScriptContentSnapshot?) -> Void,
+        onError: @escaping @MainActor (Error) -> Void
+    ) -> ScriptObservation {
+        scriptRepository.observeScript(id: id, onChange: onChange, onError: onError)
+    }
     
     // MARK: - Script Read with Relations
     func fetchScriptWithSentences(id: Int64) async throws -> (script: Script, sentences: [Sentence]) {
-        guard let script = try await scriptRepository.fetchScript(id: id) else {
-            throw ScriptRepositoryError.notFound(message: "Script with ID \(id) not found.")
-        }
-        let sentences = try await scriptRepository.fetchSentences(forScriptId: script.id!)
-        return (script, sentences)
+        try await scriptRepository.fetchScriptWithSentences(id: id)
     }
 
     func fetchScriptWithSentencesAndChunks(id: Int64) async throws -> (script: Script, sentences: [(sentence: Sentence, chunks: [Chunk])]) {
-        guard let script = try await scriptRepository.fetchScript(id: id) else {
-            throw ScriptRepositoryError.notFound(message: "Script with ID \(id) not found.")
-        }
-        
-        let sentences = try await scriptRepository.fetchSentences(forScriptId: script.id!)
-        var sentencesWithChunks: [(sentence: Sentence, chunks: [Chunk])] = []
-        
-        for sentence in sentences {
-            let chunks = try await scriptRepository.fetchChunks(forSentenceId: sentence.id!)
-            sentencesWithChunks.append((sentence: sentence, chunks: chunks))
-        }
-        
-        return (script, sentencesWithChunks)
+        try await scriptRepository.fetchScriptWithSentencesAndChunks(id: id)
     }
 
     // MARK: - Script Update
@@ -77,6 +76,10 @@ class ScriptManagementService: ScriptManagementServiceProtocol {
     
     func fetchFeedbackDetails(forFeedbackSummaryId feedbackSummaryId: Int64) async throws -> [FeedbackDetail] {
         try await scriptRepository.fetchFeedbackDetails(forFeedbackSummaryId: feedbackSummaryId)
+    }
+
+    func fetchFeedbackSnapshot(scriptId: Int64, summaryId: Int64?) async throws -> FeedbackSnapshot {
+        try await scriptRepository.fetchFeedbackSnapshot(scriptId: scriptId, summaryId: summaryId)
     }
 
     // MARK: - Feedback Create
