@@ -5,6 +5,9 @@ import Observation
 @MainActor
 @Observable
 final class HomeListModel {
+    // iOS 26.2에서 중첩된 MainActor 객체를 동기 해제할 때의 런타임 오류를 우회합니다.
+    nonisolated deinit {}
+
     private(set) var scripts: [Script]?
     private(set) var isLoading = false
     private(set) var isDeleting = false

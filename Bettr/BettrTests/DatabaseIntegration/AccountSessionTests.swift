@@ -114,6 +114,29 @@ final class AccountSessionTests: XCTestCase {
         XCTAssertTrue(second.router.path.isEmpty)
     }
 
+    func test_sceneRelease_whenSynchronous_thenReleasesHome() throws {
+        let composition = try PreviewComposition.make()
+        var scene: AccountScene? = AccountScene(composition: composition)
+        weak var home = scene?.home
+        XCTAssertNotNil(home)
+        scene = nil
+        XCTAssertNil(home)
+    }
+
+    func test_sessionRelease_whenSynchronous_thenReleasesRegisteredSceneAndHome() throws {
+        let composition = try PreviewComposition.make()
+        var session: AccountSession? = AccountSession(composition: composition)
+        var scene: AccountScene? = AccountScene(composition: composition)
+        weak var releasedScene = scene
+        weak var home = scene?.home
+        session?.register(try XCTUnwrap(scene))
+        scene = nil
+        XCTAssertNotNil(home)
+        session = nil
+        XCTAssertNil(releasedScene)
+        XCTAssertNil(home)
+    }
+
     func test_switchFailure_thenNeverFallsBackToPreviousAccount() async throws {
         try await withStore { store in
             let alice = try LocalAccountID(externalID: "alice")

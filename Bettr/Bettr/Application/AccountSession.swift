@@ -9,6 +9,9 @@ final class AccountScene {
     let importer: HomeImportModel
     let router = NavigationRouter()
 
+    // iOS 26.2에서 중첩된 MainActor 객체를 동기 해제할 때의 런타임 오류를 우회합니다.
+    nonisolated deinit {}
+
     init(composition: AppComposition) {
         home = composition.makeHomeListModel()
         importer = composition.makeHomeImportModel()
@@ -36,6 +39,8 @@ final class AccountSession {
     private var scenes: [ObjectIdentifier: AccountScene] = [:]
     private var active = true
     private var cancellationActions: [UUID: () -> Void] = [:]
+
+    nonisolated deinit {}
 
     init(composition: AppComposition, database: AppDatabase? = nil) {
         self.composition = composition
@@ -93,6 +98,8 @@ final class AccountSessionController {
     private var target: LocalAccount?
     private var claimOnRetry = false
     private var pendingInvalidation: AccountSession?
+
+    nonisolated deinit {}
 
     init(store: AccountStore, makeComposition: @escaping (AppDatabase) throws -> AppComposition = AppComposition.live) {
         self.store = store
