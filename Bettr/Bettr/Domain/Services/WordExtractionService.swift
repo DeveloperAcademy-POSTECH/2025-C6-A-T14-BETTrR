@@ -65,7 +65,8 @@ final class WordExtractionService: WordExtractionServicing {
 
         // 큐에 등록된 트랜잭션은 UI에서 요청을 취소해도 커밋될 수 있습니다.
         try await dbQueue.write { db in
-            try scriptRepository.deleteWords(forScriptId: scriptId, in: db)
+            // AI 요청 중 다른 작업이 결과를 저장했으면 먼저 저장된 결과를 보존합니다.
+            guard try scriptRepository.fetchWords(forScriptId: scriptId, in: db).isEmpty else { return }
 
             for (index, word) in words.enumerated() {
                 var entity = Word(
