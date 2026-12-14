@@ -14,6 +14,9 @@ AI 계약과 Firebase Gemini 구현을 소유하는 로컬 Swift Package입니�
 | `ScriptData`, `SentenceData`, `ChunkData`, `WordData` | 공개 생성자와 프로퍼티를 가진 결과 값 |
 | `AIError` | 취소·인증·호출 제한·일시 장애·입력·응답 계약·알 수 없는 실패 |
 
+`WordExtracting`의 성공한 빈 배열은 추출할 단어가 없다는 결과입니다. 잘못된
+JSON이나 필드가 유효하지 않은 응답은 계속 `AIError.responseContract`입니다.
+
 입력은 `String`이며 프로토콜과 Adapter는 `@MainActor`입니다. 결과 DTO와
 오류는 `nonisolated`, `Sendable`입니다. Swift 5 언어 모드와 명시적 actor
 격리를 사용하므로 앱 타깃의 기본 MainActor 설정에 의존하지 않습니다.

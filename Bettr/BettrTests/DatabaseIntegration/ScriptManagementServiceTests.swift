@@ -223,11 +223,9 @@ final class ScriptManagementServiceTests: XCTestCase {
                 ]
             )
         )
-        let scriptManagementService = ScriptManagementService(scriptRepository: scriptRepository)
         let wordExtractionService = WordExtractionService(
             dbQueue: dbQueue,
             scriptRepository: scriptRepository,
-            scriptManagementService: scriptManagementService,
             wordExtractor: ScriptManagementFakeWordExtractor(
                 words: [
                     WordData(lemma: "encounter", pos: "동", meaning: "마주치다"),

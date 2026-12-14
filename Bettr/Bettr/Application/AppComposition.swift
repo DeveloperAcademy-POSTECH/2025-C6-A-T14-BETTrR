@@ -42,7 +42,6 @@ final class AppComposition {
             wordService: WordExtractionService(
                 dbQueue: database.dbQueue,
                 scriptRepository: repository,
-                scriptManagementService: scriptService,
                 wordExtractor: adapter
             ),
             analyzer: adapter,

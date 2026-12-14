@@ -25,10 +25,6 @@ nonisolated enum GeminiWordParser {
             throw AIError.responseContract
         }
 
-        guard !words.isEmpty else {
-            throw AIError.responseContract
-        }
-
         for word in words {
             guard !word.lemma.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !word.pos.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

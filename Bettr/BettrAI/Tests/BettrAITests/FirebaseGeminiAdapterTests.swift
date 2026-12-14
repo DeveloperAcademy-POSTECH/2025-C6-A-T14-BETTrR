@@ -35,12 +35,11 @@ final class FirebaseGeminiAdapterTests: XCTestCase {
         XCTAssertEqual(stub.prompts.count, 2)
     }
 
-    func test_extract_whenEmptyResponse_thenThrowsAfterTwoAttempts() async {
-        let stub = TextStub(responses: [.success("[]"), .success("[]")])
-        await assertFailure(.responseContract) {
-            _ = try await self.makeAdapter(stub).extractWords(from: "A challenge.")
-        }
-        XCTAssertEqual(stub.prompts.count, 2)
+    func test_extract_whenEmptyArray_thenReturnsEmptyWithoutRetry() async throws {
+        let stub = TextStub(responses: [.success("[]")])
+        let words = try await makeAdapter(stub).extractWords(from: "A challenge.")
+        XCTAssertEqual(words, [])
+        XCTAssertEqual(stub.prompts.count, 1)
     }
 
     func test_calls_whenTerminalFailure_thenDoesNotRetry() async {

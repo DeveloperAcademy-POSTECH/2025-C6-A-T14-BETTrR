@@ -16,6 +16,7 @@ ADR은 구조와 동작 규칙을 선택한 이유, 비용, 재검토 조건을 
 | [0007](0007-home-import-workflow.md) | 홈 사진·OCR·PDF 입력 작업의 소유권 |
 | [0008](0008-script-metadata-updates.md) | 스크립트 제목과 최근 열람 시각의 갱신 경계 |
 | [0009](0009-account-store-lifetime.md) | 계정별 로컬 저장소와 복구 수명 |
+| [0010](0010-word-batch-boundary.md) | 단어 추출과 묶음 저장 경계 |
 
 각 결정의 상태와 대체 관계는 해당 ADR에서 확인한다.
 

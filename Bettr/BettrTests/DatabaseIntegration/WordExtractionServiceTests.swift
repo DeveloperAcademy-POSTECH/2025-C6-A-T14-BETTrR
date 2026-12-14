@@ -50,6 +50,10 @@ final class WordExtractionServiceTests: XCTestCase {
         let words = try await context.service.fetchWords(for: context.scriptId)
         XCTAssertEqual(context.extractor.callCount, 1)
         XCTAssertTrue(words.isEmpty)
+        let batchCount = try await context.dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM word_batch")
+        }
+        XCTAssertEqual(batchCount, 0)
     }
 
     func test_extractAndSaveWords_whenWordInsertFails_thenRollsBackWithoutRetryingAI() async throws {
@@ -80,6 +84,10 @@ final class WordExtractionServiceTests: XCTestCase {
         let words = try await context.service.fetchWords(for: context.scriptId)
         XCTAssertEqual(context.extractor.callCount, 1)
         XCTAssertTrue(words.isEmpty)
+        let batchCount = try await context.dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM word_batch")
+        }
+        XCTAssertEqual(batchCount, 0)
     }
 
     func test_extractAndSaveWords_whenCancelledAfterExtractorReturns_thenDoesNotSaveLateSuccess() async throws {
@@ -109,7 +117,101 @@ final class WordExtractionServiceTests: XCTestCase {
         XCTAssertTrue(words.isEmpty)
     }
 
-    func test_extractAndSaveWords_whenWordsArriveDuringExtraction_thenPreservesThem() async throws {
+    func test_extractAndSaveWords_whenEmptySuccess_thenDoesNotExtractAgain() async throws {
+        let context = try await makeContext()
+        try await context.service.extractAndSaveWords(for: context.scriptId)
+        try await context.service.extractAndSaveWords(for: context.scriptId)
+
+        let words = try await context.service.fetchWords(for: context.scriptId)
+        let batchCount = try await context.dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM word_batch")
+        }
+        XCTAssertTrue(words.isEmpty)
+        XCTAssertEqual(context.extractor.callCount, 1)
+        XCTAssertEqual(batchCount, 1)
+    }
+
+    func test_extractAndSaveWords_whenSameScriptIsAlreadyGenerating_thenDoesNotCallAIAgain() async throws {
+        let context = try await makeContext(words: [WordData(lemma: "first", pos: "명", meaning: "첫째")])
+        context.extractor.suspend = true
+        let started = expectation(description: "AI 요청 시작")
+        context.extractor.started = started
+        let first = Task { try await context.service.extractAndSaveWords(for: context.scriptId) }
+        defer { first.cancel(); context.extractor.resume() }
+        await fulfillment(of: [started], timeout: 2)
+        guard context.extractor.isSuspended else { return }
+
+        do {
+            try await context.service.extractAndSaveWords(for: context.scriptId)
+            XCTFail("Expected an in-progress error")
+        } catch WordExtractionError.generationInProgress {
+            // The first request is still waiting for its response.
+        }
+        XCTAssertEqual(context.extractor.callCount, 1)
+        context.extractor.resume()
+        try await first.value
+        let savedWords = try await context.service.fetchWords(for: context.scriptId)
+        XCTAssertEqual(savedWords.map(\.lemma), ["first"])
+    }
+
+    func test_extractAndSaveWords_whenGenerationFails_thenReleasesInFlightRequest() async throws {
+        let context = try await makeContext()
+        context.extractor.onExtract = { throw AIError.rateLimited }
+        do {
+            try await context.service.extractAndSaveWords(for: context.scriptId)
+            XCTFail("Expected generation failure")
+        } catch AIError.rateLimited {}
+        context.extractor.onExtract = nil
+        try await context.service.extractAndSaveWords(for: context.scriptId)
+        XCTAssertEqual(context.extractor.callCount, 2)
+        if case .missing = try await context.service.fetchSnapshot(for: context.scriptId) {
+            XCTFail("Expected completed empty result")
+        }
+    }
+
+    func test_extractAndSaveWords_whenAnotherBatchArrives_thenPreservesIt() async throws {
+        let context = try await makeContext(words: [WordData(lemma: "late", pos: "형", meaning: "늦음")])
+        let repository = WordBatchRepository(dbQueue: context.dbQueue)
+        let fetchedContent = try await repository.content(scriptId: context.scriptId)
+        let content = try XCTUnwrap(fetchedContent)
+        let remote = WordBatch(id: "remote", contentVersion: content.version,
+                               words: [WordData(lemma: "remote", pos: "명", meaning: "원격")])
+        context.extractor.suspend = true
+        let started = expectation(description: "AI 요청 시작")
+        context.extractor.started = started
+        let extraction = Task { try await context.service.extractAndSaveWords(for: context.scriptId) }
+        defer { extraction.cancel(); context.extractor.resume() }
+        await fulfillment(of: [started], timeout: 2)
+        guard context.extractor.isSuspended else { return }
+        XCTAssertEqual(context.extractor.inputs, [content.text])
+        let received = try await repository.apply(remote, scriptId: context.scriptId)
+        XCTAssertEqual(received, .applied)
+        context.extractor.resume()
+        try await extraction.value
+        let words = try await context.service.fetchWords(for: context.scriptId)
+        XCTAssertEqual(words.map(\.lemma), ["remote"])
+        let replay = try await repository.apply(remote, scriptId: context.scriptId)
+        XCTAssertEqual(replay, .alreadyApplied)
+    }
+
+    func test_extractAndSaveWords_whenEmptyBatchArrives_thenPreservesEmptyResult() async throws {
+        let context = try await makeContext(words: [WordData(lemma: "late", pos: "형", meaning: "늦음")])
+        let repository = WordBatchRepository(dbQueue: context.dbQueue)
+        let fetchedContent = try await repository.content(scriptId: context.scriptId)
+        let content = try XCTUnwrap(fetchedContent)
+        let remote = WordBatch(id: "empty", contentVersion: content.version, words: [])
+        context.extractor.onExtract = {
+            let result = try await repository.apply(remote, scriptId: context.scriptId)
+            XCTAssertEqual(result, .applied)
+        }
+        try await context.service.extractAndSaveWords(for: context.scriptId)
+        let savedWords = try await context.service.fetchWords(for: context.scriptId)
+        XCTAssertTrue(savedWords.isEmpty)
+        let replay = try await repository.apply(remote, scriptId: context.scriptId)
+        XCTAssertEqual(replay, .alreadyApplied)
+    }
+
+    func test_extractAndSaveWords_whenLegacyWordsArrive_thenDoesNotOverwriteThem() async throws {
         let context = try await makeContext(words: [WordData(lemma: "late", pos: "형", meaning: "늦음")])
         context.extractor.suspend = true
         let started = expectation(description: "AI 요청 시작")
@@ -118,18 +220,36 @@ final class WordExtractionServiceTests: XCTestCase {
         defer { extraction.cancel(); context.extractor.resume() }
         await fulfillment(of: [started], timeout: 2)
         guard context.extractor.isSuspended else { return }
-
         XCTAssertEqual(context.extractor.inputs, ["I encountered an enormous challenge."])
-        try await insertWord(
-            Word(scriptId: context.scriptId, lemma: "existing", pos: "명", meaning: "기존", orderIndex: 0),
-            context: context
-        )
+        try await insertWord(Word(scriptId: context.scriptId, lemma: "existing", pos: "명", meaning: "기존", orderIndex: 0), context: context)
         context.extractor.resume()
         try await extraction.value
-
         let savedWords = try await context.service.fetchWords(for: context.scriptId)
         XCTAssertEqual(context.extractor.callCount, 1)
         XCTAssertEqual(savedWords.map(\.lemma), ["existing"])
+    }
+
+    func test_extractAndSaveWords_whenScriptDeletedDuringExtraction_thenDoesNotRecreateIt() async throws {
+        let context = try await makeContext(words: [WordData(lemma: "late", pos: "형", meaning: "늦음")])
+        context.extractor.suspend = true
+        let started = expectation(description: "AI 요청 시작")
+        context.extractor.started = started
+        let extraction = Task { try await context.service.extractAndSaveWords(for: context.scriptId) }
+        defer { extraction.cancel(); context.extractor.resume() }
+        await fulfillment(of: [started], timeout: 2)
+        guard context.extractor.isSuspended else { return }
+        try await context.repository.deleteScript(id: context.scriptId)
+        context.extractor.resume()
+        do {
+            try await extraction.value
+            XCTFail("Expected missing script")
+        } catch is ScriptRepositoryError {}
+        let savedWords = try await context.service.fetchWords(for: context.scriptId)
+        XCTAssertTrue(savedWords.isEmpty)
+        let batchCount = try await context.dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM word_batch")
+        }
+        XCTAssertEqual(batchCount, 0)
     }
 
     func test_extractAndSaveWords_whenContentChangesDuringExtraction_thenRejectsLateResult() async throws {
@@ -152,25 +272,72 @@ final class WordExtractionServiceTests: XCTestCase {
         } catch WordExtractionError.staleContent {}
         let savedWords = try await context.service.fetchWords(for: context.scriptId)
         XCTAssertTrue(savedWords.isEmpty)
+        let batchCount = try await context.dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM word_batch")
+        }
+        XCTAssertEqual(batchCount, 0)
     }
 
-    func test_extractAndSaveWords_whenScriptDeletedDuringExtraction_thenDoesNotRecreateIt() async throws {
-        let context = try await makeContext(words: [WordData(lemma: "late", pos: "형", meaning: "늦음")])
-        context.extractor.suspend = true
-        let started = expectation(description: "AI 요청 시작")
-        context.extractor.started = started
-        let extraction = Task { try await context.service.extractAndSaveWords(for: context.scriptId) }
-        defer { extraction.cancel(); context.extractor.resume() }
-        await fulfillment(of: [started], timeout: 2)
-        guard context.extractor.isSuspended else { return }
-        try await context.repository.deleteScript(id: context.scriptId)
-        context.extractor.resume()
-        do {
-            try await extraction.value
-            XCTFail("Expected missing script")
-        } catch is ScriptRepositoryError {}
+    func test_batchApply_whenReplayedOrConflicting_thenDoesNotMutateStoredResult() async throws {
+        let context = try await makeContext()
+        let repository = WordBatchRepository(dbQueue: context.dbQueue)
+        let fetchedContent = try await repository.content(scriptId: context.scriptId)
+        let content = try XCTUnwrap(fetchedContent)
+        let first = WordBatch(id: "first", contentVersion: content.version,
+                              words: [WordData(lemma: "first", pos: "명", meaning: "첫째")])
+        let changed = WordBatch(id: "first", contentVersion: content.version, words: [])
+        let other = WordBatch(id: "other", contentVersion: content.version, words: [])
+        let firstResult = try await repository.apply(first, scriptId: context.scriptId)
+        XCTAssertEqual(firstResult, .applied)
+        let replay = try await repository.apply(first, scriptId: context.scriptId)
+        XCTAssertEqual(replay, .alreadyApplied)
+        let changedResult = try await repository.apply(changed, scriptId: context.scriptId)
+        XCTAssertEqual(changedResult, .conflict)
+        let otherResult = try await repository.apply(other, scriptId: context.scriptId)
+        XCTAssertEqual(otherResult, .conflict)
         let savedWords = try await context.service.fetchWords(for: context.scriptId)
-        XCTAssertTrue(savedWords.isEmpty)
+        XCTAssertEqual(savedWords.map(\.lemma), ["first"])
+    }
+
+    func test_batchApply_whenScriptIsDeleted_thenCascadesBatchAndWords() async throws {
+        let context = try await makeContext(words: [WordData(lemma: "saved", pos: "명", meaning: "저장")])
+        try await context.service.extractAndSaveWords(for: context.scriptId)
+        try await context.repository.deleteScript(id: context.scriptId)
+        let counts = try await context.dbQueue.read { db in
+            (try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM word_batch"),
+             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM word"))
+        }
+        XCTAssertEqual(counts.0, 0)
+        XCTAssertEqual(counts.1, 0)
+    }
+
+    func test_fetchWords_whenStored_thenReadsWithoutCallingAI() async throws {
+        let context = try await makeContext()
+        try await insertWord(Word(scriptId: context.scriptId, lemma: "offline", pos: "명", meaning: "오프라인", orderIndex: 0), context: context)
+        let words = try await context.service.fetchWords(for: context.scriptId)
+        XCTAssertEqual(words.map(\.lemma), ["offline"])
+        XCTAssertEqual(context.extractor.callCount, 0)
+    }
+
+    func test_snapshot_whenMissingOrEmptyOrLegacy_thenDistinguishesResultWithoutAI() async throws {
+        let context = try await makeContext()
+        switch try await context.service.fetchSnapshot(for: context.scriptId) {
+        case .missing: break
+        case .available: XCTFail("Expected missing result")
+        }
+        try await context.service.extractAndSaveWords(for: context.scriptId)
+        switch try await context.service.fetchSnapshot(for: context.scriptId) {
+        case .missing: XCTFail("Expected completed empty result")
+        case .available(let words): XCTAssertTrue(words.isEmpty)
+        }
+
+        let legacy = try await makeContext()
+        try await insertWord(Word(scriptId: legacy.scriptId, lemma: "old", pos: "명", meaning: "기존", orderIndex: 0), context: legacy)
+        switch try await legacy.service.fetchSnapshot(for: legacy.scriptId) {
+        case .missing: XCTFail("Expected legacy result")
+        case .available(let words): XCTAssertEqual(words.map(\.lemma), ["old"])
+        }
+        XCTAssertEqual(legacy.extractor.callCount, 0)
     }
 
     private func makeContext(
@@ -186,7 +353,6 @@ final class WordExtractionServiceTests: XCTestCase {
         let service = WordExtractionService(
             dbQueue: dbQueue,
             scriptRepository: repository,
-            scriptManagementService: scriptService,
             wordExtractor: extractor
         )
 
@@ -241,7 +407,7 @@ private final class FakeWordExtractor: WordExtracting {
     private let error: Error?
     private(set) var callCount = 0
     private(set) var inputs: [String] = []
-    var onExtract: (() -> Void)?
+    var onExtract: (() async throws -> Void)?
     var suspend = false
     private var pending: CheckedContinuation<Void, Never>?
     var started: XCTestExpectation?
@@ -255,14 +421,14 @@ private final class FakeWordExtractor: WordExtracting {
     func extractWords(from content: String) async throws -> [WordData] {
         callCount += 1
         inputs.append(content)
-        if suspend {
+        if suspend && callCount == 1 {
             await withCheckedContinuation { continuation in
                 pending = continuation
                 started?.fulfill()
                 started = nil
             }
         }
-        onExtract?()
+        try await onExtract?()
 
         if let error {
             throw error

@@ -33,8 +33,7 @@ final class WordListViewModel {
     }
 
     func loadWords() async {
-        if isLoading || !words.isEmpty { return }
-        
+        guard !isLoading, words.isEmpty else { return }
         let loadID = UUID()
         activeLoadID = loadID
         isLoading = true
@@ -48,17 +47,20 @@ final class WordListViewModel {
         
         do {
             try validateActiveLoad(loadID)
-            let existing = try await wordExtractionService.fetchWords(for: scriptId)
+            let existing = try await wordExtractionService.fetchSnapshot(for: scriptId)
             try validateActiveLoad(loadID)
-            if !existing.isEmpty {
-                self.words = existing
-                return
+            switch existing {
+            case .available(let savedWords):
+                words = savedWords
+            case .missing:
+                try await wordExtractionService.extractAndSaveWords(for: scriptId)
+                try validateActiveLoad(loadID)
+                let snapshot = try await wordExtractionService.fetchSnapshot(for: scriptId)
+                try validateActiveLoad(loadID)
+                if case .available(let savedWords) = snapshot {
+                    words = savedWords
+                }
             }
-            try await wordExtractionService.extractAndSaveWords(for: scriptId)
-            try validateActiveLoad(loadID)
-            let extracted = try await wordExtractionService.fetchWords(for: scriptId)
-            try validateActiveLoad(loadID)
-            self.words = extracted
         } catch {
             guard activeLoadID == loadID else { return }
             handleLoadFailure(error)
