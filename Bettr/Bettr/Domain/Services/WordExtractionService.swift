@@ -14,6 +14,7 @@ final class WordExtractionService: WordExtractionServicing {
     private let scriptRepository: ScriptRepository
     private let wordExtractor: any WordExtracting
     private let batchRepository: WordBatchRepository
+    private var inFlightScripts: Set<Int64> = []
 
     // iOS 26.2의 MainActor deinit 런타임 오류를 우회한다. (swiftlang/swift@29245e4)
     nonisolated deinit {}
@@ -31,6 +32,11 @@ final class WordExtractionService: WordExtractionServicing {
 
     func extractAndSaveWords(for scriptId: Int64) async throws {
         try Task.checkCancellation()
+        guard inFlightScripts.insert(scriptId).inserted else {
+            throw WordExtractionError.generationInProgress
+        }
+        defer { inFlightScripts.remove(scriptId) }
+
         let hasResult = try await batchRepository.hasResult(scriptId: scriptId)
         try Task.checkCancellation()
 
@@ -71,4 +77,5 @@ final class WordExtractionService: WordExtractionServicing {
 
 enum WordExtractionError: Error {
     case staleContent
+    case generationInProgress
 }

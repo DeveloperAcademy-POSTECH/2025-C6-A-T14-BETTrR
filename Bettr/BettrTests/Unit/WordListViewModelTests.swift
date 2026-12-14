@@ -162,6 +162,14 @@ final class WordListViewModelTests: XCTestCase {
         XCTAssertFalse(model.isLoading)
     }
 
+    func test_load_whenAnotherScreenIsGenerating_thenShowsRetryError() async {
+        let fake = FakeWordService()
+        fake.failure = WordExtractionError.generationInProgress
+        let model = WordListViewModel(scriptId: 1, wordExtractionService: fake)
+        await model.loadWords()
+        XCTAssertEqual(model.errorMessage, "단어 목록을 불러오지 못했습니다. 다시 시도해 주세요.")
+    }
+
     private static let words = [Word(scriptId: 1, lemma: "challenge", pos: "명", meaning: "도전", orderIndex: 0)]
 }
 

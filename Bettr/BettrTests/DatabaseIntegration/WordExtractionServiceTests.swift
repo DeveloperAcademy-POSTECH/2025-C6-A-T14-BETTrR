@@ -131,6 +131,44 @@ final class WordExtractionServiceTests: XCTestCase {
         XCTAssertEqual(batchCount, 1)
     }
 
+    func test_extractAndSaveWords_whenSameScriptIsAlreadyGenerating_thenDoesNotCallAIAgain() async throws {
+        let context = try await makeContext(words: [WordData(lemma: "first", pos: "명", meaning: "첫째")])
+        context.extractor.suspend = true
+        let started = expectation(description: "AI 요청 시작")
+        context.extractor.started = started
+        let first = Task { try await context.service.extractAndSaveWords(for: context.scriptId) }
+        defer { first.cancel(); context.extractor.resume() }
+        await fulfillment(of: [started], timeout: 2)
+        guard context.extractor.isSuspended else { return }
+
+        do {
+            try await context.service.extractAndSaveWords(for: context.scriptId)
+            XCTFail("Expected an in-progress error")
+        } catch WordExtractionError.generationInProgress {
+            // The first request is still waiting for its response.
+        }
+        XCTAssertEqual(context.extractor.callCount, 1)
+        context.extractor.resume()
+        try await first.value
+        let savedWords = try await context.service.fetchWords(for: context.scriptId)
+        XCTAssertEqual(savedWords.map(\.lemma), ["first"])
+    }
+
+    func test_extractAndSaveWords_whenGenerationFails_thenReleasesInFlightRequest() async throws {
+        let context = try await makeContext()
+        context.extractor.onExtract = { throw AIError.rateLimited }
+        do {
+            try await context.service.extractAndSaveWords(for: context.scriptId)
+            XCTFail("Expected generation failure")
+        } catch AIError.rateLimited {}
+        context.extractor.onExtract = nil
+        try await context.service.extractAndSaveWords(for: context.scriptId)
+        XCTAssertEqual(context.extractor.callCount, 2)
+        if case .missing = try await context.service.fetchSnapshot(for: context.scriptId) {
+            XCTFail("Expected completed empty result")
+        }
+    }
+
     func test_extractAndSaveWords_whenAnotherBatchArrives_thenPreservesIt() async throws {
         let context = try await makeContext(words: [WordData(lemma: "late", pos: "형", meaning: "늦음")])
         let repository = WordBatchRepository(dbQueue: context.dbQueue)
