@@ -7,6 +7,7 @@ final class WordListViewModelTests: XCTestCase {
     func test_load_whenCachedWordsExist_thenSkipsExtraction() async {
         let fake = FakeWordService()
         fake.words = Self.words
+        fake.hasResult = true
         let model = WordListViewModel(scriptId: 1, wordExtractionService: fake)
         await model.loadWords()
         XCTAssertEqual(model.words.map(\.lemma), ["challenge"])
@@ -78,6 +79,7 @@ final class WordListViewModelTests: XCTestCase {
     func test_load_whenCancelledDuringRead_thenDiscardsLateWords() async {
         let fake = FakeWordService()
         fake.words = Self.words
+        fake.hasResult = true
         fake.beforeFetch = { withUnsafeCurrentTask { $0?.cancel() } }
         let model = WordListViewModel(scriptId: 1, wordExtractionService: fake)
         await Task { await model.loadWords() }.value
@@ -90,6 +92,7 @@ final class WordListViewModelTests: XCTestCase {
     func test_load_whenReturningBeforeCancelledReadFinishes_thenNewLoadSurvivesLateResult() async {
         let fake = FakeWordService()
         fake.words = Self.words
+        fake.hasResult = true
         fake.suspendFirstFetch = true
         let model = WordListViewModel(scriptId: 1, wordExtractionService: fake)
         let oldTask = Task { await model.loadWords() }
@@ -106,6 +109,59 @@ final class WordListViewModelTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
     }
 
+    func test_load_whenNoResult_thenAutomaticallyExtracts() async {
+        let fake = FakeWordService()
+        let model = WordListViewModel(scriptId: 1, wordExtractionService: fake)
+        await model.loadWords()
+        XCTAssertEqual(fake.extractions, 1)
+        XCTAssertFalse(model.isLoading)
+    }
+
+    func test_load_whenEmptyResult_thenDoesNotCallAI() async {
+        let fake = FakeWordService()
+        fake.hasResult = true
+        let model = WordListViewModel(scriptId: 1, wordExtractionService: fake)
+        await model.loadWords()
+        XCTAssertTrue(model.words.isEmpty)
+        XCTAssertEqual(fake.extractions, 0)
+    }
+
+    func test_load_whenEmptySuccess_thenRemainsCompletedOnReload() async {
+        let fake = FakeWordService()
+        let model = WordListViewModel(scriptId: 1, wordExtractionService: fake)
+        await model.loadWords()
+        await model.loadWords()
+        XCTAssertEqual(fake.extractions, 1)
+        XCTAssertNil(model.errorMessage)
+    }
+
+    func test_load_whenSubsequentReadFails_thenRetryDoesNotRegenerate() async {
+        let fake = FakeWordService()
+        fake.extractedWords = Self.words
+        fake.readFailureAfterFetchCount = 1
+        let model = WordListViewModel(scriptId: 1, wordExtractionService: fake)
+        await model.loadWords()
+        XCTAssertNotNil(model.errorMessage)
+        fake.readFailureAfterFetchCount = nil
+        await model.loadWords()
+        XCTAssertEqual(fake.extractions, 1)
+        XCTAssertEqual(model.words.map(\.lemma), ["challenge"])
+    }
+
+    func test_load_whenInProgress_thenIgnoresDuplicate() async {
+        let fake = FakeWordService()
+        fake.suspendExtraction = true
+        let model = WordListViewModel(scriptId: 1, wordExtractionService: fake)
+        let task = Task { await model.loadWords() }
+        await fake.waitUntilExtractionSuspended()
+        XCTAssertTrue(model.isLoading)
+        await model.loadWords()
+        XCTAssertEqual(fake.extractions, 1)
+        fake.finishExtraction()
+        await task.value
+        XCTAssertFalse(model.isLoading)
+    }
+
     private static let words = [Word(scriptId: 1, lemma: "challenge", pos: "명", meaning: "도전", orderIndex: 0)]
 }
 
@@ -115,16 +171,21 @@ private struct DatabaseFailure: Error {}
 private final class FakeWordService: WordExtractionServicing {
     var words: [Word] = []
     var extractedWords: [Word] = []
+    var hasResult = false
     var failure: Error?
     var readFailure: Error?
+    var readFailureAfterFetchCount: Int?
     var extractions = 0
     var beforeFetch: (() -> Void)?
     var suspendFirstFetch = false
+    var suspendExtraction = false
     private var fetchCount = 0
-    private var firstFetch: CheckedContinuation<[Word], Never>?
+    private var firstFetch: CheckedContinuation<WordListSnapshot, Never>?
     private var suspended: CheckedContinuation<Void, Never>?
+    private var extraction: CheckedContinuation<Void, Never>?
+    private var extractionStarted: CheckedContinuation<Void, Never>?
 
-    func fetchWords(for scriptId: Int64) async throws -> [Word] {
+    func fetchSnapshot(for scriptId: Int64) async throws -> WordListSnapshot {
         beforeFetch?()
         fetchCount += 1
         if suspendFirstFetch && fetchCount == 1 {
@@ -135,7 +196,8 @@ private final class FakeWordService: WordExtractionServicing {
             }
         }
         if let readFailure { throw readFailure }
-        return words
+        if let count = readFailureAfterFetchCount, fetchCount > count { throw DatabaseFailure() }
+        return hasResult ? .available(words) : .missing
     }
 
     func waitUntilSuspended() async {
@@ -144,13 +206,31 @@ private final class FakeWordService: WordExtractionServicing {
     }
 
     func finishFirstFetch() {
-        firstFetch?.resume(returning: words)
+        firstFetch?.resume(returning: hasResult ? .available(words) : .missing)
         firstFetch = nil
     }
 
     func extractAndSaveWords(for scriptId: Int64) async throws {
         extractions += 1
+        if suspendExtraction {
+            await withCheckedContinuation { continuation in
+                extraction = continuation
+                extractionStarted?.resume()
+                extractionStarted = nil
+            }
+        }
         if let failure { throw failure }
         words = extractedWords
+        hasResult = true
+    }
+
+    func waitUntilExtractionSuspended() async {
+        if extraction != nil { return }
+        await withCheckedContinuation { extractionStarted = $0 }
+    }
+
+    func finishExtraction() {
+        extraction?.resume()
+        extraction = nil
     }
 }

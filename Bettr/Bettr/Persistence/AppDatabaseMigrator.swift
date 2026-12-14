@@ -2,6 +2,7 @@ import GRDB
 
 enum AppDatabaseMigrator {
     static let initialSchemaMigration = "v1_initial_schema"
+    static let wordBatchMigration = "v2_word_batches"
 
     static var migrator: GRDB.DatabaseMigrator {
         var migrator = GRDB.DatabaseMigrator()
@@ -70,6 +71,14 @@ enum AppDatabaseMigrator {
                 t.column("pos", .text).notNull()
                 t.column("meaning", .text).notNull()
                 t.column("orderIndex", .integer).notNull()
+            }
+        }
+
+        migrator.registerMigration(wordBatchMigration) { db in
+            try db.create(table: "word_batch") { t in
+                t.column("scriptId", .integer).primaryKey().references("script", onDelete: .cascade)
+                t.column("batchId", .text).notNull().unique()
+                t.column("contentVersion", .text).notNull()
             }
         }
 

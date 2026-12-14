@@ -21,13 +21,13 @@ final class AppDatabaseMigratorTests: XCTestCase {
             )
 
             XCTAssertTrue(
-                Set(["script", "sentence", "chunk", "feedback_summary", "feedback_detail", "word", "grdb_migrations"])
+                Set(["script", "sentence", "chunk", "feedback_summary", "feedback_detail", "word", "word_batch", "grdb_migrations"])
                     .isSubset(of: Set(tableNames))
             )
             XCTAssertEqual(wordScriptIndexCount, 1)
             XCTAssertEqual(
                 try AppDatabaseMigrator.migrator.appliedIdentifiers(db),
-                [AppDatabaseMigrator.initialSchemaMigration]
+                [AppDatabaseMigrator.initialSchemaMigration, AppDatabaseMigrator.wordBatchMigration]
             )
             XCTAssertNoThrow(try db.checkForeignKeys())
         }
@@ -53,8 +53,31 @@ final class AppDatabaseMigratorTests: XCTestCase {
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM word"), 1)
             XCTAssertEqual(
                 try AppDatabaseMigrator.migrator.appliedIdentifiers(db),
-                [AppDatabaseMigrator.initialSchemaMigration]
+                [AppDatabaseMigrator.initialSchemaMigration, AppDatabaseMigrator.wordBatchMigration]
             )
+            XCTAssertNoThrow(try db.checkForeignKeys())
+        }
+    }
+
+    func test_migrate_whenV1AlreadyApplied_thenPreservesWordsAndAddsBatchTable() throws {
+        let dbQueue = try DatabaseQueue()
+        var v1 = DatabaseMigrator()
+        v1.registerMigration(AppDatabaseMigrator.initialSchemaMigration) { db in
+            try db.execute(sql: """
+                CREATE TABLE script (id INTEGER PRIMARY KEY, title TEXT NOT NULL, createdAt DATETIME NOT NULL, lastViewedAt DATETIME NOT NULL);
+                CREATE TABLE word (id INTEGER PRIMARY KEY, scriptId INTEGER NOT NULL REFERENCES script(id) ON DELETE CASCADE,
+                                   lemma TEXT NOT NULL, pos TEXT NOT NULL, meaning TEXT NOT NULL, orderIndex INTEGER NOT NULL);
+                INSERT INTO script VALUES (1, 'old', '2025-01-01', '2025-01-01');
+                INSERT INTO word VALUES (1, 1, 'legacy', '명', '기존', 0);
+                """)
+        }
+        try v1.migrate(dbQueue)
+        try AppDatabaseMigrator.migrate(dbQueue)
+        try dbQueue.read { db in
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT lemma FROM word"), "legacy")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM word_batch"), 0)
+            XCTAssertEqual(try AppDatabaseMigrator.migrator.appliedIdentifiers(db),
+                           [AppDatabaseMigrator.initialSchemaMigration, AppDatabaseMigrator.wordBatchMigration])
             XCTAssertNoThrow(try db.checkForeignKeys())
         }
     }

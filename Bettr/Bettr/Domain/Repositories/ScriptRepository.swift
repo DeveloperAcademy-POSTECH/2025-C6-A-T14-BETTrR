@@ -258,10 +258,6 @@ class ScriptRepository {
             .fetchAll(db)
     }
 
-    nonisolated func deleteWords(forScriptId scriptId: Int64, in db: Database) throws {
-        try Word.filter(Column("scriptId") == scriptId).deleteAll(db)
-    }
-
     // MARK: - Private Methods
     private nonisolated static func scriptContent(id: Int64, in db: Database) throws -> ScriptContentSnapshot? {
         guard let script = try Script.fetchOne(db, key: id) else { return nil }

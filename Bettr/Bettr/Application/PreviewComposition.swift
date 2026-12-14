@@ -21,7 +21,6 @@ enum PreviewComposition {
             wordService: WordExtractionService(
                 dbQueue: database.dbQueue,
                 scriptRepository: repository,
-                scriptManagementService: scriptService,
                 wordExtractor: wordExtractor ?? ai
             ),
             analyzer: analyzer ?? ai,

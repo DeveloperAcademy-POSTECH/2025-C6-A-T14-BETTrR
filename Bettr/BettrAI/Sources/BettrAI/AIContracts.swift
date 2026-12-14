@@ -6,7 +6,8 @@ public protocol ScriptAnalyzing {
     func analyzeScript(_ content: String) async throws -> ScriptData
 }
 
-/// AI 단어 추출만 담당하며, 영속화와 영속화 실패는 호출부가 책임집니다.
+/// AI 단어 추출만 담당하며, 성공한 빈 배열은 추출할 단어가 없음을 뜻합니다.
+/// 영속화와 영속화 실패는 호출부가 책임집니다.
 @MainActor
 public protocol WordExtracting {
     func extractWords(from content: String) async throws -> [WordData]

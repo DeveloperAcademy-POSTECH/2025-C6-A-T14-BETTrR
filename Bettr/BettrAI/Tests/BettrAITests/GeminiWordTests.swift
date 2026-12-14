@@ -37,10 +37,8 @@ final class GeminiWordTests: XCTestCase {
         }
     }
 
-    func test_parse_whenArrayIsEmpty_thenThrowsResponseContract() {
-        assertThrowsAIError(.responseContract) {
-            _ = try GeminiWordParser.parse("[]")
-        }
+    func test_parse_whenArrayIsEmpty_thenReturnsEmptyResult() throws {
+        XCTAssertEqual(try GeminiWordParser.parse("[]"), [])
     }
 
     func test_parse_whenFieldIsEmpty_thenThrowsResponseContract() {
