@@ -109,6 +109,70 @@ final class WordExtractionServiceTests: XCTestCase {
         XCTAssertTrue(words.isEmpty)
     }
 
+    func test_extractAndSaveWords_whenWordsArriveDuringExtraction_thenPreservesThem() async throws {
+        let context = try await makeContext(words: [WordData(lemma: "late", pos: "형", meaning: "늦음")])
+        context.extractor.suspend = true
+        let started = expectation(description: "AI 요청 시작")
+        context.extractor.started = started
+        let extraction = Task { try await context.service.extractAndSaveWords(for: context.scriptId) }
+        defer { extraction.cancel(); context.extractor.resume() }
+        await fulfillment(of: [started], timeout: 2)
+        guard context.extractor.isSuspended else { return }
+
+        XCTAssertEqual(context.extractor.inputs, ["I encountered an enormous challenge."])
+        try await insertWord(
+            Word(scriptId: context.scriptId, lemma: "existing", pos: "명", meaning: "기존", orderIndex: 0),
+            context: context
+        )
+        context.extractor.resume()
+        try await extraction.value
+
+        let savedWords = try await context.service.fetchWords(for: context.scriptId)
+        XCTAssertEqual(context.extractor.callCount, 1)
+        XCTAssertEqual(savedWords.map(\.lemma), ["existing"])
+    }
+
+    func test_extractAndSaveWords_whenContentChangesDuringExtraction_thenRejectsLateResult() async throws {
+        let context = try await makeContext(words: [WordData(lemma: "late", pos: "형", meaning: "늦음")])
+        context.extractor.suspend = true
+        let started = expectation(description: "AI 요청 시작")
+        context.extractor.started = started
+        let extraction = Task { try await context.service.extractAndSaveWords(for: context.scriptId) }
+        defer { extraction.cancel(); context.extractor.resume() }
+        await fulfillment(of: [started], timeout: 2)
+        guard context.extractor.isSuspended else { return }
+        XCTAssertEqual(context.extractor.inputs, ["I encountered an enormous challenge."])
+        try await context.dbQueue.write { db in
+            try db.execute(sql: "UPDATE sentence SET englishText = 'Changed' WHERE scriptId = ?", arguments: [context.scriptId])
+        }
+        context.extractor.resume()
+        do {
+            try await extraction.value
+            XCTFail("Expected stale content")
+        } catch WordExtractionError.staleContent {}
+        let savedWords = try await context.service.fetchWords(for: context.scriptId)
+        XCTAssertTrue(savedWords.isEmpty)
+    }
+
+    func test_extractAndSaveWords_whenScriptDeletedDuringExtraction_thenDoesNotRecreateIt() async throws {
+        let context = try await makeContext(words: [WordData(lemma: "late", pos: "형", meaning: "늦음")])
+        context.extractor.suspend = true
+        let started = expectation(description: "AI 요청 시작")
+        context.extractor.started = started
+        let extraction = Task { try await context.service.extractAndSaveWords(for: context.scriptId) }
+        defer { extraction.cancel(); context.extractor.resume() }
+        await fulfillment(of: [started], timeout: 2)
+        guard context.extractor.isSuspended else { return }
+        try await context.repository.deleteScript(id: context.scriptId)
+        context.extractor.resume()
+        do {
+            try await extraction.value
+            XCTFail("Expected missing script")
+        } catch is ScriptRepositoryError {}
+        let savedWords = try await context.service.fetchWords(for: context.scriptId)
+        XCTAssertTrue(savedWords.isEmpty)
+    }
+
     private func makeContext(
         words: [WordData] = [],
         error: Error? = nil
@@ -176,7 +240,12 @@ private final class FakeWordExtractor: WordExtracting {
     private let words: [WordData]
     private let error: Error?
     private(set) var callCount = 0
+    private(set) var inputs: [String] = []
     var onExtract: (() -> Void)?
+    var suspend = false
+    private var pending: CheckedContinuation<Void, Never>?
+    var started: XCTestExpectation?
+    var isSuspended: Bool { pending != nil }
 
     init(words: [WordData], error: Error?) {
         self.words = words
@@ -185,6 +254,14 @@ private final class FakeWordExtractor: WordExtracting {
 
     func extractWords(from content: String) async throws -> [WordData] {
         callCount += 1
+        inputs.append(content)
+        if suspend {
+            await withCheckedContinuation { continuation in
+                pending = continuation
+                started?.fulfill()
+                started = nil
+            }
+        }
         onExtract?()
 
         if let error {
@@ -192,5 +269,10 @@ private final class FakeWordExtractor: WordExtracting {
         }
 
         return words
+    }
+
+    func resume() {
+        pending?.resume()
+        pending = nil
     }
 }
