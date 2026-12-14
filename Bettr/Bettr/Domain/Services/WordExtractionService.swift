@@ -44,14 +44,13 @@ final class WordExtractionService: WordExtractionServicing {
         let scriptData = try await scriptManagementService.fetchScriptWithSentencesAndChunks(id: scriptId)
         try Task.checkCancellation()
 
-        let fullText = scriptData.sentences
-            .map(\.sentence.englishText)
-            .joined(separator: " ")
+        let texts = scriptData.sentences.map(\.sentence.englishText)
+        let fullText = texts.joined(separator: " ")
 
         let words = try await wordExtractor.extractWords(from: fullText)
         try Task.checkCancellation()
 
-        try await saveWordsToDatabase(scriptId: scriptId, words: words)
+        try await saveWordsToDatabase(scriptId: scriptId, sourceTexts: texts, words: words)
     }
 
     func fetchWords(for scriptId: Int64) async throws -> [Word] {
@@ -60,11 +59,18 @@ final class WordExtractionService: WordExtractionServicing {
         }
     }
 
-    private func saveWordsToDatabase(scriptId: Int64, words: [WordData]) async throws {
+    private func saveWordsToDatabase(scriptId: Int64, sourceTexts: [String], words: [WordData]) async throws {
         try Task.checkCancellation()
 
         // 큐에 등록된 트랜잭션은 UI에서 요청을 취소해도 커밋될 수 있습니다.
         try await dbQueue.write { db in
+            guard try Script.fetchOne(db, key: scriptId) != nil else {
+                throw ScriptRepositoryError.notFound(message: "Script not found.")
+            }
+            let currentTexts = try Sentence.filter(Column("scriptId") == scriptId)
+                .order(Column("orderIndex"), Column("id"))
+                .fetchAll(db).map(\.englishText)
+            guard currentTexts == sourceTexts else { throw WordExtractionError.staleContent }
             // AI 요청 중 다른 작업이 결과를 저장했으면 먼저 저장된 결과를 보존합니다.
             guard try scriptRepository.fetchWords(forScriptId: scriptId, in: db).isEmpty else { return }
 
@@ -80,4 +86,8 @@ final class WordExtractionService: WordExtractionServicing {
             }
         }
     }
+}
+
+enum WordExtractionError: Error {
+    case staleContent
 }

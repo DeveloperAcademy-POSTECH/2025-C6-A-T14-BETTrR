@@ -132,6 +132,47 @@ final class WordExtractionServiceTests: XCTestCase {
         XCTAssertEqual(savedWords.map(\.lemma), ["existing"])
     }
 
+    func test_extractAndSaveWords_whenContentChangesDuringExtraction_thenRejectsLateResult() async throws {
+        let context = try await makeContext(words: [WordData(lemma: "late", pos: "형", meaning: "늦음")])
+        context.extractor.suspend = true
+        let started = expectation(description: "AI 요청 시작")
+        context.extractor.started = started
+        let extraction = Task { try await context.service.extractAndSaveWords(for: context.scriptId) }
+        defer { extraction.cancel(); context.extractor.resume() }
+        await fulfillment(of: [started], timeout: 2)
+        guard context.extractor.isSuspended else { return }
+        XCTAssertEqual(context.extractor.inputs, ["I encountered an enormous challenge."])
+        try await context.dbQueue.write { db in
+            try db.execute(sql: "UPDATE sentence SET englishText = 'Changed' WHERE scriptId = ?", arguments: [context.scriptId])
+        }
+        context.extractor.resume()
+        do {
+            try await extraction.value
+            XCTFail("Expected stale content")
+        } catch WordExtractionError.staleContent {}
+        let savedWords = try await context.service.fetchWords(for: context.scriptId)
+        XCTAssertTrue(savedWords.isEmpty)
+    }
+
+    func test_extractAndSaveWords_whenScriptDeletedDuringExtraction_thenDoesNotRecreateIt() async throws {
+        let context = try await makeContext(words: [WordData(lemma: "late", pos: "형", meaning: "늦음")])
+        context.extractor.suspend = true
+        let started = expectation(description: "AI 요청 시작")
+        context.extractor.started = started
+        let extraction = Task { try await context.service.extractAndSaveWords(for: context.scriptId) }
+        defer { extraction.cancel(); context.extractor.resume() }
+        await fulfillment(of: [started], timeout: 2)
+        guard context.extractor.isSuspended else { return }
+        try await context.repository.deleteScript(id: context.scriptId)
+        context.extractor.resume()
+        do {
+            try await extraction.value
+            XCTFail("Expected missing script")
+        } catch is ScriptRepositoryError {}
+        let savedWords = try await context.service.fetchWords(for: context.scriptId)
+        XCTAssertTrue(savedWords.isEmpty)
+    }
+
     private func makeContext(
         words: [WordData] = [],
         error: Error? = nil
