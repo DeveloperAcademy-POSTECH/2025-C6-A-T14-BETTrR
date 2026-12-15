@@ -93,19 +93,19 @@ class FeedbackHistoryViewModel {
                     .map { $0.englishText }
                 
                 let fetchedFeedbackSummaries = fetchedData.summaries
-                let allFeedbackSummariesSorted = fetchedFeedbackSummaries.sorted { $0.createdAt > $1.createdAt }
+                let allFeedbackSummaries = Array(fetchedFeedbackSummaries.sorted(by: FeedbackSummary.chronological).reversed())
                 
-                let recentFeedbackSummaries = Array(allFeedbackSummariesSorted.prefix(5))
+                let recentFeedbackSummaries = Array(allFeedbackSummaries.prefix(5))
                 
                 let allFeedbackDetails = fetchedData.details
                 
-                let frequentlyWrongWords = calculateTopWrongWords(from: allFeedbackDetails)
+                let frequentlyWrongWords = Self.calculateTopWrongWords(from: allFeedbackDetails)
                 
-                let feedbackCount = allFeedbackSummariesSorted.count
+                let feedbackCount = allFeedbackSummaries.count
                 
                 self.feedbackHistoryData = FeedbackHistoryModel(
                     title: scriptTitle,
-                    allFeedbackSummaries: allFeedbackSummariesSorted,
+                    allFeedbackSummaries: allFeedbackSummaries,
                     recentFeedbackSummaries: recentFeedbackSummaries,
                     frequentlyWrongWords: frequentlyWrongWords,
                     feedbackCount: feedbackCount,
@@ -144,7 +144,7 @@ class FeedbackHistoryViewModel {
     // MARK: - Private Helpers
     
     /// FeedbackDetail에서 틀린 단어를 집계하는 헬퍼 함수
-    private func calculateTopWrongWords(from details: [FeedbackDetail]) -> [WrongWordCount] {
+    static func calculateTopWrongWords(from details: [FeedbackDetail]) -> [WrongWordCount] {
         let incorrectWords = details.compactMap { detail -> String? in
             switch detail.wordDiff {
             case .missing(let expected):
@@ -166,7 +166,10 @@ class FeedbackHistoryViewModel {
         
         let wordCounts = Dictionary(incorrectWords.map { ($0, 1) }, uniquingKeysWith: +)
         
-        let sortedWords = wordCounts.sorted { $0.value > $1.value }
+        let sortedWords = wordCounts.sorted {
+            if $0.value != $1.value { return $0.value > $1.value }
+            return $0.key < $1.key
+        }
         
         let top5 = Array(sortedWords.prefix(5)).map { WrongWordCount(word: $0.key, count: $0.value) }
         

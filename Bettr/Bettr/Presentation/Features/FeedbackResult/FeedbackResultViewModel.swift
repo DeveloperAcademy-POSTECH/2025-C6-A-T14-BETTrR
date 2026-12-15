@@ -62,7 +62,7 @@ class FeedbackResultViewModel {
                     scriptId: scriptId, summaryId: targetSummaryId
                 )
                 guard activeLoadID == loadID, !Task.isCancelled else { return }
-                let summaries = snapshot.summaries.sorted(by: { $0.createdAt < $1.createdAt })
+                let summaries = snapshot.summaries.sorted(by: FeedbackSummary.chronological)
                 
                 guard let index = summaries.firstIndex(where: { $0.id == self.targetSummaryId }),
                       let summary = summaries[safe: index] else {

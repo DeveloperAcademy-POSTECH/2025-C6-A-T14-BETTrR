@@ -20,6 +20,12 @@ struct FeedbackSummary: Identifiable, Codable, Equatable, Hashable, FetchableRec
 
     static var databaseTableName: String = "feedback_summary"
 
+    /// 시각이 같을 때도 기기별 로컬 정수 ID가 아닌 고정 UUID로 순서를 결정한다.
+    static func chronological(_ lhs: FeedbackSummary, _ rhs: FeedbackSummary) -> Bool {
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+        return lhs.sessionID < rhs.sessionID
+    }
+
     mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
     }

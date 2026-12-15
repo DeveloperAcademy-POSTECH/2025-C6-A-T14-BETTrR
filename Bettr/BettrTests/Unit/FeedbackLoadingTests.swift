@@ -30,6 +30,27 @@ final class FeedbackLoadingTests: XCTestCase {
         )
         XCTAssertEqual(result.filteredSentenceDiffs.first?.data.original, "Current text")
     }
+
+    func test_chronologicalUsesTimeBeforeSessionID() {
+        let early = FeedbackSummary(id: 10, scriptId: 1, accuracy: 0.5, missingWordCount: 0,
+                                    addedWordCount: 0, replacedWordCount: 0, practiceDuration: 1,
+                                    createdAt: Date(timeIntervalSince1970: 1), sessionID: "z")
+        let late = FeedbackSummary(id: 1, scriptId: 1, accuracy: 0.9, missingWordCount: 0,
+                                   addedWordCount: 0, replacedWordCount: 0, practiceDuration: 1,
+                                   createdAt: Date(timeIntervalSince1970: 2), sessionID: "a")
+        XCTAssertEqual([late, early].sorted(by: FeedbackSummary.chronological).map(\.id), [10, 1])
+        XCTAssertEqual(ScoreTrendViewModel(summaries: [late, early]).chartData.map(\.score), [50, 90])
+    }
+
+    func test_topWrongWordsBreaksTiesBeforeTruncating() {
+        let details = ["f", "e", "d", "c", "b", "a"].map { word in
+            FeedbackDetail(feedbackSummaryId: 1, wordDiffType: "missing", wordDiffExpected: word,
+                           wordDiffActual: nil, originalText: word, sentenceIndex: 0, wordIndex: 0)
+        }
+        let words = FeedbackHistoryViewModel.calculateTopWrongWords(from: details)
+        XCTAssertEqual(words.map(\.word), ["a", "b", "c", "d", "e"])
+        XCTAssertEqual(words.map(\.count), [1, 1, 1, 1, 1])
+    }
     func test_historyIgnoresSupersededAndCancelledSnapshot() async {
         let storage = FakeMemorizationStorage()
         let model = FeedbackHistoryViewModel(scriptId: 1, scriptService: storage)
