@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import UIKit
 import XCTest
 @testable import Bettr
@@ -316,11 +317,17 @@ final class HomeImportModelTests: XCTestCase {
         return (HomeImportModel(textRecognizer: ocr, pdfExtractor: pdf), ocr, pdf)
     }
 
-    /// 모델의 현재 작업이 끝날 때까지 양보합니다.
-    private func settle(_ model: HomeImportModel) async {
-        for _ in 0..<200 where model.isProcessing {
-            await Task.yield()
+    /// 현재 작업의 완료를 관찰합니다. 고정 횟수의 양보는 느린 CI에서 완료를 보장하지 않습니다.
+    private func settle(_ model: HomeImportModel, file: StaticString = #filePath, line: UInt = #line) async {
+        guard model.isProcessing else { return }
+        let finished = expectation(description: "Import processing finished")
+        withObservationTracking {
+            _ = model.isProcessing
+        } onChange: {
+            finished.fulfill()
         }
+        await fulfillment(of: [finished], timeout: 10)
+        XCTAssertFalse(model.isProcessing, file: file, line: line)
     }
 
     /// 대체·취소된 작업의 재개가 상태를 바꾸지 못하는지 확인하도록 충분히 양보합니다.
