@@ -30,7 +30,11 @@ struct FeedbackResultProcessor {
         sentences: [Sentence]
     ) -> FeedbackResultModel {
         
-        let sentenceDiffs = self.reconstructSentenceDiffs(details: details, sentences: sentences)
+        let savedSentences = summary.sentenceSnapshot.flatMap { $0.data(using: .utf8) }
+            .flatMap { try? JSONDecoder().decode([String].self, from: $0) }
+        let sentenceDiffs = self.reconstructSentenceDiffs(
+            details: details, sentences: savedSentences ?? sentences.map(\.englishText)
+        )
         
         let filteredSentenceDiffs = self.filterIncorrectSentences(sentenceDiffs: sentenceDiffs)
         
@@ -67,7 +71,7 @@ struct FeedbackResultProcessor {
     }
     
     /// DB에 저장된 단어별 상세 데이터(`FeedbackDetail`)를 문장 단위로 그룹화하여 UI용 Diff 데이터로 변환
-    private func reconstructSentenceDiffs(details: [FeedbackDetail], sentences: [Sentence]) -> [(original: String, diffs: [WordDiff])] {
+    private func reconstructSentenceDiffs(details: [FeedbackDetail], sentences: [String]) -> [(original: String, diffs: [WordDiff])] {
         
         let sortedDetails = details.sorted {
             ($0.sentenceIndex, $0.wordIndex) < ($1.sentenceIndex, $1.wordIndex)
@@ -76,7 +80,7 @@ struct FeedbackResultProcessor {
         let grouped = Dictionary(grouping: sortedDetails, by: { $0.sentenceIndex })
         
         return sentences.indices.map { idx in
-            let original = sentences[idx].englishText
+            let original = sentences[idx]
             let diffs = grouped[idx]?.map { $0.wordDiff } ?? []
             return (original: original, diffs: diffs)
         }

@@ -1,8 +1,10 @@
+import Foundation
 import GRDB
 
 enum AppDatabaseMigrator {
     static let initialSchemaMigration = "v1_initial_schema"
     static let wordBatchMigration = "v2_word_batches"
+    static let feedbackIdentityMigration = "v3_feedback_identity"
 
     static var migrator: GRDB.DatabaseMigrator {
         var migrator = GRDB.DatabaseMigrator()
@@ -80,6 +82,29 @@ enum AppDatabaseMigrator {
                 t.column("batchId", .text).notNull().unique()
                 t.column("contentVersion", .text).notNull()
             }
+        }
+
+        migrator.registerMigration(feedbackIdentityMigration) { db in
+            try db.alter(table: "feedback_summary") { t in
+                t.add(column: "sessionID", .text)
+                t.add(column: "sentenceSnapshot", .text)
+            }
+            let ids = try Int64.fetchAll(db, sql: "SELECT id FROM feedback_summary ORDER BY id")
+            for id in ids {
+                try db.execute(sql: "UPDATE feedback_summary SET sessionID = ? WHERE id = ?",
+                               arguments: [UUID().uuidString.lowercased(), id])
+            }
+            try db.execute(sql: "CREATE UNIQUE INDEX feedback_summary_sessionID ON feedback_summary(sessionID)")
+            try db.execute(sql: """
+                CREATE TRIGGER feedback_summary_require_session_id_insert
+                BEFORE INSERT ON feedback_summary WHEN NEW.sessionID IS NULL OR NEW.sessionID = ''
+                BEGIN SELECT RAISE(ABORT, 'missing feedback session ID'); END
+                """)
+            try db.execute(sql: """
+                CREATE TRIGGER feedback_summary_require_session_id_update
+                BEFORE UPDATE OF sessionID ON feedback_summary WHEN NEW.sessionID IS NULL OR NEW.sessionID = ''
+                BEGIN SELECT RAISE(ABORT, 'missing feedback session ID'); END
+                """)
         }
 
         return migrator

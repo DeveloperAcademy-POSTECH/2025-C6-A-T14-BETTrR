@@ -27,7 +27,8 @@ final class AppDatabaseMigratorTests: XCTestCase {
             XCTAssertEqual(wordScriptIndexCount, 1)
             XCTAssertEqual(
                 try AppDatabaseMigrator.migrator.appliedIdentifiers(db),
-                [AppDatabaseMigrator.initialSchemaMigration, AppDatabaseMigrator.wordBatchMigration]
+                [AppDatabaseMigrator.initialSchemaMigration, AppDatabaseMigrator.wordBatchMigration,
+                 AppDatabaseMigrator.feedbackIdentityMigration]
             )
             XCTAssertNoThrow(try db.checkForeignKeys())
         }
@@ -42,6 +43,11 @@ final class AppDatabaseMigratorTests: XCTestCase {
 
         let dbQueue = try DatabaseQueue(path: databaseURL.path)
         try AppDatabaseMigrator.migrate(dbQueue)
+        let migratedID = try dbQueue.read { db in
+            try String.fetchOne(db, sql: "SELECT sessionID FROM feedback_summary WHERE id = 1")
+        }
+        XCTAssertNotNil(migratedID.flatMap(UUID.init(uuidString:)))
+        try AppDatabaseMigrator.migrate(dbQueue)
 
         try dbQueue.read { db in
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM script"), 1)
@@ -50,10 +56,13 @@ final class AppDatabaseMigratorTests: XCTestCase {
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM chunk"), 1)
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM feedback_summary"), 1)
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM feedback_detail"), 1)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT sessionID FROM feedback_summary WHERE id = 1"), migratedID)
+            XCTAssertNil(try String.fetchOne(db, sql: "SELECT sentenceSnapshot FROM feedback_summary WHERE id = 1"))
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM word"), 1)
             XCTAssertEqual(
                 try AppDatabaseMigrator.migrator.appliedIdentifiers(db),
-                [AppDatabaseMigrator.initialSchemaMigration, AppDatabaseMigrator.wordBatchMigration]
+                [AppDatabaseMigrator.initialSchemaMigration, AppDatabaseMigrator.wordBatchMigration,
+                 AppDatabaseMigrator.feedbackIdentityMigration]
             )
             XCTAssertNoThrow(try db.checkForeignKeys())
         }
@@ -67,6 +76,9 @@ final class AppDatabaseMigratorTests: XCTestCase {
                 CREATE TABLE script (id INTEGER PRIMARY KEY, title TEXT NOT NULL, createdAt DATETIME NOT NULL, lastViewedAt DATETIME NOT NULL);
                 CREATE TABLE word (id INTEGER PRIMARY KEY, scriptId INTEGER NOT NULL REFERENCES script(id) ON DELETE CASCADE,
                                    lemma TEXT NOT NULL, pos TEXT NOT NULL, meaning TEXT NOT NULL, orderIndex INTEGER NOT NULL);
+                CREATE TABLE feedback_summary (id INTEGER PRIMARY KEY, scriptId INTEGER NOT NULL REFERENCES script(id),
+                    accuracy DOUBLE NOT NULL, missingWordCount INTEGER NOT NULL, addedWordCount INTEGER NOT NULL,
+                    replacedWordCount INTEGER NOT NULL, practiceDuration DOUBLE NOT NULL, createdAt DATETIME NOT NULL);
                 INSERT INTO script VALUES (1, 'old', '2025-01-01', '2025-01-01');
                 INSERT INTO word VALUES (1, 1, 'legacy', '명', '기존', 0);
                 """)
@@ -77,7 +89,8 @@ final class AppDatabaseMigratorTests: XCTestCase {
             XCTAssertEqual(try String.fetchOne(db, sql: "SELECT lemma FROM word"), "legacy")
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM word_batch"), 0)
             XCTAssertEqual(try AppDatabaseMigrator.migrator.appliedIdentifiers(db),
-                           [AppDatabaseMigrator.initialSchemaMigration, AppDatabaseMigrator.wordBatchMigration])
+                           [AppDatabaseMigrator.initialSchemaMigration, AppDatabaseMigrator.wordBatchMigration,
+                            AppDatabaseMigrator.feedbackIdentityMigration])
             XCTAssertNoThrow(try db.checkForeignKeys())
         }
     }

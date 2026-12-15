@@ -47,7 +47,8 @@ final class DiskDatabaseRecoveryTests: XCTestCase {
             let database = try AppDatabase.openDisk(at: url, migrator: successful)
             try assertFixture(database.dbQueue)
             try database.dbQueue.read { db in
-                XCTAssertEqual(try successful.appliedIdentifiers(db), ["v1_initial_schema", "v2_word_batches", "v2_test"])
+                XCTAssertEqual(try successful.appliedIdentifiers(db),
+                               ["v1_initial_schema", "v2_word_batches", "v3_feedback_identity", "v2_test"])
             }
         }
     }

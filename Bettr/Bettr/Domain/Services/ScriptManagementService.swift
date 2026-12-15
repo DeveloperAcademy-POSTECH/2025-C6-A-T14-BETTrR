@@ -85,6 +85,9 @@ class ScriptManagementService: ScriptManagementServiceProtocol {
     // MARK: - Feedback Create
     func createFeedbackSummary(
         scriptId: Int64,
+        sessionID: String,
+        createdAt: Date,
+        sentences: [String],
         accuracy: Double,
         missingWordCount: Int,
         addedWordCount: Int,
@@ -94,6 +97,9 @@ class ScriptManagementService: ScriptManagementServiceProtocol {
     ) async throws -> FeedbackSummary {
         try await scriptRepository.createFeedbackSummaryWithDetails(
             scriptId: scriptId,
+            sessionID: sessionID,
+            createdAt: createdAt,
+            sentences: sentences,
             accuracy: accuracy,
             missingWordCount: missingWordCount,
             addedWordCount: addedWordCount,

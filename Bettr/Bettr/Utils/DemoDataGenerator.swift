@@ -226,6 +226,9 @@ struct DemoDataGenerator {
             
             _ = try await scriptManagementService.createFeedbackSummary(
                 scriptId: scriptId,
+                sessionID: UUID().uuidString.lowercased(),
+                createdAt: Date(),
+                sentences: scriptData.sentences.sorted { $0.orderIndex < $1.orderIndex }.map(\.englishText),
                 accuracy: (60.0 + Double(index * 10)) / 100.0, // Convert to accuracy (0.0 - 1.0)
                 missingWordCount: 1,
                 addedWordCount: 1,

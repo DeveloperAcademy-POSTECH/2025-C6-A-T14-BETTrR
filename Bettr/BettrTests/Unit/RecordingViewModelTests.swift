@@ -230,9 +230,28 @@ final class RecordingViewModelTests: XCTestCase {
         f.model.saveFeedback()
         guard await waitUntil({ f.storage.saves.count == 2 }) else { return }
         XCTAssertEqual(f.storage.saves.count, 2)
+        XCTAssertEqual(f.storage.saves[0].sessionID, f.storage.saves[1].sessionID)
+        XCTAssertEqual(f.storage.saves[0].createdAt, f.storage.saves[1].createdAt)
+        XCTAssertEqual(f.storage.saves[0].sentences, f.storage.saves[1].sentences)
         f.storage.succeed(1, id: 5)
         guard await waitUntil({ f.model.phase != .saving }) else { return }
         XCTAssertEqual(f.model.consumeCompletion()?.summaryID, 5)
+    }
+
+    func test_newRecordingUsesNewSessionID() async {
+        let f = Fixture()
+        defer { f.storage.finishPending() }
+        f.recordFinishedResult()
+        f.model.saveFeedback()
+        guard await waitUntil({ f.storage.saves.count == 1 }) else { return }
+        f.storage.fail(0)
+        guard await waitUntil({ f.model.phase != .saving }) else { return }
+        f.model.dismissFailure()
+        f.model.cancelRecording()
+        f.recordFinishedResult()
+        f.model.saveFeedback()
+        guard await waitUntil({ f.storage.saves.count == 2 }) else { return }
+        XCTAssertNotEqual(f.storage.saves[0].sessionID, f.storage.saves[1].sessionID)
     }
 
     func test_saveWithoutCommittedIDIsNotRetriedToAvoidDuplicates() async {

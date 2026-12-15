@@ -97,6 +97,9 @@ enum RecordingStorageFailure: Error {
 
 struct RecordedFeedbackSave {
     let scriptId: Int64
+    let sessionID: String
+    let createdAt: Date
+    let sentences: [String]
     let accuracy: Double
     let missingWordCount: Int
     let addedWordCount: Int
@@ -118,6 +121,9 @@ final class FakeFeedbackStorage: ScriptManagementServiceProtocol {
 
     func createFeedbackSummary(
         scriptId: Int64,
+        sessionID: String,
+        createdAt: Date,
+        sentences: [String],
         accuracy: Double,
         missingWordCount: Int,
         addedWordCount: Int,
@@ -130,7 +136,8 @@ final class FakeFeedbackStorage: ScriptManagementServiceProtocol {
         return try await withCheckedThrowingContinuation { continuation in
             pending[index] = continuation
             saves.append(RecordedFeedbackSave(
-                scriptId: scriptId, accuracy: accuracy, missingWordCount: missingWordCount,
+                scriptId: scriptId, sessionID: sessionID, createdAt: createdAt, sentences: sentences,
+                accuracy: accuracy, missingWordCount: missingWordCount,
                 addedWordCount: addedWordCount, replacedWordCount: replacedWordCount,
                 practiceDuration: practiceDuration, detailCount: feedbackDetailsData.count
             ))
@@ -143,7 +150,7 @@ final class FakeFeedbackStorage: ScriptManagementServiceProtocol {
             id: id, scriptId: save.scriptId, accuracy: save.accuracy,
             missingWordCount: save.missingWordCount, addedWordCount: save.addedWordCount,
             replacedWordCount: save.replacedWordCount, practiceDuration: save.practiceDuration,
-            createdAt: Date(timeIntervalSince1970: 0)
+            createdAt: save.createdAt, sessionID: save.sessionID
         )
         pending.removeValue(forKey: index)?.resume(returning: summary)
     }

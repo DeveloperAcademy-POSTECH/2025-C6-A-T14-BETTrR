@@ -3,6 +3,33 @@ import XCTest
 
 @MainActor
 final class FeedbackLoadingTests: XCTestCase {
+    func test_resultUsesSavedSentenceSnapshotInsteadOfChangedCurrentText() throws {
+        let date = Date(timeIntervalSince1970: 0)
+        let snapshot = String(decoding: try JSONEncoder().encode(["Old text"]), as: UTF8.self)
+        let summary = FeedbackSummary(id: 1, scriptId: 1, accuracy: 0, missingWordCount: 1,
+                                      addedWordCount: 0, replacedWordCount: 0, practiceDuration: 1,
+                                      createdAt: date, sentenceSnapshot: snapshot)
+        let detail = FeedbackDetail(feedbackSummaryId: 1, wordDiffType: "missing", wordDiffExpected: "Old",
+                                    wordDiffActual: nil, originalText: "Old", sentenceIndex: 0, wordIndex: 0)
+        let current = Sentence(id: 1, scriptId: 1, orderIndex: 0, englishText: "New text", koreanText: "")
+        let result = FeedbackResultProcessor().reconstructResult(
+            fromHistory: summary, scriptTitle: "Title", feedbackNumber: 1, details: [detail], sentences: [current]
+        )
+        XCTAssertEqual(result.filteredSentenceDiffs.first?.data.original, "Old text")
+    }
+
+    func test_legacyResultFallsBackToCurrentSentence() {
+        let summary = FeedbackSummary(id: 1, scriptId: 1, accuracy: 0, missingWordCount: 1,
+                                      addedWordCount: 0, replacedWordCount: 0, practiceDuration: 1,
+                                      createdAt: Date(timeIntervalSince1970: 0))
+        let detail = FeedbackDetail(feedbackSummaryId: 1, wordDiffType: "missing", wordDiffExpected: "Old",
+                                    wordDiffActual: nil, originalText: "Old", sentenceIndex: 0, wordIndex: 0)
+        let current = Sentence(id: 1, scriptId: 1, orderIndex: 0, englishText: "Current text", koreanText: "")
+        let result = FeedbackResultProcessor().reconstructResult(
+            fromHistory: summary, scriptTitle: "Title", feedbackNumber: 1, details: [detail], sentences: [current]
+        )
+        XCTAssertEqual(result.filteredSentenceDiffs.first?.data.original, "Current text")
+    }
     func test_historyIgnoresSupersededAndCancelledSnapshot() async {
         let storage = FakeMemorizationStorage()
         let model = FeedbackHistoryViewModel(scriptId: 1, scriptService: storage)

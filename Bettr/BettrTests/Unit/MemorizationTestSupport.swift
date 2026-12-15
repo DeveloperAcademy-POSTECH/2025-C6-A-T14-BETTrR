@@ -160,6 +160,9 @@ final class FakeMemorizationStorage: ScriptManagementServiceProtocol {
     }
     func createFeedbackSummary(
         scriptId: Int64,
+        sessionID: String,
+        createdAt: Date,
+        sentences: [String],
         accuracy: Double,
         missingWordCount: Int,
         addedWordCount: Int,
