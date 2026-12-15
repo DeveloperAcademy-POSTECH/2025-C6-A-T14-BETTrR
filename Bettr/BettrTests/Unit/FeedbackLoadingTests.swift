@@ -3,7 +3,8 @@ import XCTest
 
 @MainActor
 final class FeedbackLoadingTests: XCTestCase {
-    func test_resultUsesSavedSentenceSnapshotInsteadOfChangedCurrentText() throws {
+    // XCTest의 동기 @MainActor 호출에서는 iOS 26 런타임이 격리 객체 해제 시 중단될 수 있다.
+    func test_resultUsesSavedSentenceSnapshotInsteadOfChangedCurrentText() async throws {
         let date = Date(timeIntervalSince1970: 0)
         let snapshot = String(decoding: try JSONEncoder().encode(["Old text"]), as: UTF8.self)
         let summary = FeedbackSummary(id: 1, scriptId: 1, accuracy: 0, missingWordCount: 1,
@@ -18,7 +19,7 @@ final class FeedbackLoadingTests: XCTestCase {
         XCTAssertEqual(result.filteredSentenceDiffs.first?.data.original, "Old text")
     }
 
-    func test_legacyResultFallsBackToCurrentSentence() {
+    func test_legacyResultFallsBackToCurrentSentence() async {
         let summary = FeedbackSummary(id: 1, scriptId: 1, accuracy: 0, missingWordCount: 1,
                                       addedWordCount: 0, replacedWordCount: 0, practiceDuration: 1,
                                       createdAt: Date(timeIntervalSince1970: 0))
@@ -31,7 +32,7 @@ final class FeedbackLoadingTests: XCTestCase {
         XCTAssertEqual(result.filteredSentenceDiffs.first?.data.original, "Current text")
     }
 
-    func test_chronologicalUsesTimeBeforeSessionID() {
+    func test_chronologicalUsesTimeBeforeSessionID() async {
         let early = FeedbackSummary(id: 10, scriptId: 1, accuracy: 0.5, missingWordCount: 0,
                                     addedWordCount: 0, replacedWordCount: 0, practiceDuration: 1,
                                     createdAt: Date(timeIntervalSince1970: 1), sessionID: "z")
