@@ -431,7 +431,8 @@ final class ScriptManagementServiceTests: XCTestCase {
 
         func saveSummary(_ scriptID: Int64, word: String) async throws -> FeedbackSummary {
             try await sut.createFeedbackSummary(
-                scriptId: scriptID, accuracy: 0, missingWordCount: 1, addedWordCount: 0,
+                scriptId: scriptID, sessionID: UUID().uuidString.lowercased(), createdAt: Date(),
+                sentences: ["Hello"], accuracy: 0, missingWordCount: 1, addedWordCount: 0,
                 replacedWordCount: 0, practiceDuration: 1,
                 feedbackDetailsData: [(.missing(expected: word), word, 0, 0)]
             )
@@ -677,6 +678,7 @@ final class ScriptManagementServiceTests: XCTestCase {
         let scriptId = createdScript.id!
         _ = try await sut.createFeedbackSummary(
             scriptId: scriptId,
+            sessionID: UUID().uuidString.lowercased(), createdAt: Date(), sentences: ["Sentence 1"],
             accuracy: 1,
             missingWordCount: 0,
             addedWordCount: 0,
@@ -728,6 +730,65 @@ final class ScriptManagementServiceTests: XCTestCase {
     }
 
     // MARK: - Feedback Create Tests
+
+    @MainActor
+    func test_feedbackSessionReapplyPreservesOriginalAndRejectsConflicts() async throws {
+        let data = ScriptData(title: "Feedback", sentences: [
+            SentenceData(orderIndex: 0, englishText: "Hello", koreanText: "안녕", chunks: [
+                ChunkData(orderIndex: 0, englishText: "Hello", koreanText: "안녕")
+            ])
+        ])
+        let script = try await sut.createScript(scriptData: data)
+        let scriptID = try XCTUnwrap(script.id)
+        let session = UUID().uuidString.lowercased()
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        func save(_ id: String, word: String) async throws -> FeedbackSummary {
+            try await sut.createFeedbackSummary(
+                scriptId: scriptID, sessionID: id, createdAt: date, sentences: ["Hello"],
+                accuracy: 0, missingWordCount: 1, addedWordCount: 0, replacedWordCount: 0,
+                practiceDuration: 1, feedbackDetailsData: [(.missing(expected: word), word, 0, 0)]
+            )
+        }
+        let first = try await save(session, word: "Hello")
+        let repeated = try await save(session, word: "Hello")
+        XCTAssertEqual(first.id, repeated.id)
+        let normalized = try await save(session.uppercased(), word: "Hello")
+        XCTAssertEqual(first.id, normalized.id)
+        do {
+            _ = try await save(session, word: "changed")
+            XCTFail("Expected conflicting session to be rejected")
+        } catch {
+            XCTAssertNotNil(error as? ScriptRepositoryError)
+        }
+        _ = try await save(UUID().uuidString.lowercased(), word: "Hello")
+        let snapshot = try await sut.fetchFeedbackSnapshot(scriptId: scriptID, summaryId: nil)
+        XCTAssertEqual(snapshot.summaries.count, 2)
+        XCTAssertEqual(snapshot.details.count, 2)
+        XCTAssertEqual(snapshot.details.compactMap(\.wordDiffExpected), ["Hello", "Hello"])
+    }
+
+    @MainActor
+    func test_feedbackSessionInvalidIDIsRejectedWithoutWriting() async throws {
+        let data = ScriptData(title: "Feedback", sentences: [
+            SentenceData(orderIndex: 0, englishText: "Hello", koreanText: "안녕", chunks: [
+                ChunkData(orderIndex: 0, englishText: "Hello", koreanText: "안녕")
+            ])
+        ])
+        let script = try await sut.createScript(scriptData: data)
+        let scriptID = try XCTUnwrap(script.id)
+        do {
+            _ = try await sut.createFeedbackSummary(
+                scriptId: scriptID, sessionID: "invalid", createdAt: Date(), sentences: ["Hello"],
+                accuracy: 1, missingWordCount: 0, addedWordCount: 0, replacedWordCount: 0,
+                practiceDuration: 1, feedbackDetailsData: []
+            )
+            XCTFail("Expected invalid ID to be rejected")
+        } catch {
+            XCTAssertNotNil(error as? ScriptRepositoryError)
+        }
+        let snapshot = try await sut.fetchFeedbackSnapshot(scriptId: scriptID, summaryId: nil)
+        XCTAssertTrue(snapshot.summaries.isEmpty)
+    }
     
     func test_createFeedbackSummary_withWordDiffDetails_thenDetailsAreSavedCorrectly() async throws {
         // Given: 스크립트와 피드백 상세 데이터
@@ -776,6 +837,7 @@ final class ScriptManagementServiceTests: XCTestCase {
         // When: 피드백 요약을 생성했을 때
         let summary = try await sut.createFeedbackSummary(
             scriptId: createdScript.id!,
+            sessionID: UUID().uuidString.lowercased(), createdAt: Date(), sentences: ["Hello world."],
             accuracy: 0.7,
             missingWordCount: 1,
             addedWordCount: 1,
@@ -844,6 +906,7 @@ final class ScriptManagementServiceTests: XCTestCase {
         do {
             _ = try await sut.createFeedbackSummary(
                 scriptId: scriptId,
+                sessionID: UUID().uuidString.lowercased(), createdAt: Date(), sentences: ["A sentence."],
                 accuracy: 0.8,
                 missingWordCount: 1,
                 addedWordCount: 1,

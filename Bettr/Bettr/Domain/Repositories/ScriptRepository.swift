@@ -162,6 +162,9 @@ class ScriptRepository {
     
     func createFeedbackSummaryWithDetails(
         scriptId: Int64,
+        sessionID: String,
+        createdAt: Date,
+        sentences: [String],
         accuracy: Double,
         missingWordCount: Int,
         addedWordCount: Int,
@@ -171,7 +174,7 @@ class ScriptRepository {
     ) async throws -> FeedbackSummary {
         // Define a temporary struct to hold pre-calculated values.
         // This struct is Sendable because all its properties are Sendable.
-        struct DetailInfo: Sendable {
+        struct DetailInfo: Sendable, Equatable {
             let wordDiffType: String
             let wordDiffExpected: String?
             let wordDiffActual: String?
@@ -204,7 +207,29 @@ class ScriptRepository {
             )
         }
 
+        guard let uuid = UUID(uuidString: sessionID) else {
+            throw ScriptRepositoryError.validationError(message: "Invalid feedback session ID.")
+        }
+        let sessionID = uuid.uuidString.lowercased()
+        let snapshot = String(decoding: try JSONEncoder().encode(sentences), as: UTF8.self)
+
         return try await dbQueue.write { db in
+            if let existing = try FeedbackSummary.filter(Column("sessionID") == sessionID).fetchOne(db) {
+                let saved = try FeedbackDetail.filter(Column("feedbackSummaryId") == existing.id)
+                    .order(Column("id")).fetchAll(db).map {
+                        DetailInfo(wordDiffType: $0.wordDiffType, wordDiffExpected: $0.wordDiffExpected,
+                                   wordDiffActual: $0.wordDiffActual, originalText: $0.originalText,
+                                   sentenceIndex: $0.sentenceIndex, wordIndex: $0.wordIndex)
+                    }
+                guard existing.scriptId == scriptId, existing.accuracy == accuracy,
+                      existing.missingWordCount == missingWordCount, existing.addedWordCount == addedWordCount,
+                      existing.replacedWordCount == replacedWordCount, existing.practiceDuration == practiceDuration,
+                      abs(existing.createdAt.timeIntervalSince(createdAt)) < 0.001,
+                      existing.sentenceSnapshot == snapshot, saved == detailInfos else {
+                    throw ScriptRepositoryError.validationError(message: "Conflicting feedback session ID.")
+                }
+                return existing
+            }
             var summary = FeedbackSummary(
                 scriptId: scriptId,
                 accuracy: accuracy,
@@ -212,7 +237,9 @@ class ScriptRepository {
                 addedWordCount: addedWordCount,
                 replacedWordCount: replacedWordCount,
                 practiceDuration: practiceDuration,
-                createdAt: Date()
+                createdAt: createdAt,
+                sessionID: sessionID,
+                sentenceSnapshot: snapshot
             )
             try summary.insert(db)
             

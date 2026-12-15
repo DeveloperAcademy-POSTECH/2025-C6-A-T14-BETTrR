@@ -41,6 +41,7 @@ final class RecordingViewModel {
 
     /// 현재 녹음 세션입니다. 콜백과 비동기 결과는 이 값과 일치할 때만 반영됩니다.
     private var sessionID: UUID?
+    private var sessionCreatedAt: Date?
     private var recordingStart: ContinuousClock.Instant?
     private var recordedDuration: TimeInterval = 0
     private var pendingCompletion: RecordingCompletion?
@@ -147,7 +148,7 @@ final class RecordingViewModel {
 
     /// 인식 결과를 평가하고 저장합니다. 저장은 View 생명주기와 무관한 Task에서 실행됩니다.
     func saveFeedback() {
-        guard apply(.saveRequested), let sessionID else { return }
+        guard apply(.saveRequested), let sessionID, let sessionCreatedAt else { return }
 
         let diffs = analyzer.analyze(reference: fullScript, recognizedText: transcript)
         guard !diffs.isEmpty else {
@@ -166,6 +167,9 @@ final class RecordingViewModel {
             do {
                 let summary = try await scriptManagementService.createFeedbackSummary(
                     scriptId: scriptId,
+                    sessionID: sessionID.uuidString.lowercased(),
+                    createdAt: sessionCreatedAt,
+                    sentences: sentences,
                     accuracy: stats.accuracy,
                     missingWordCount: stats.missingCount,
                     addedWordCount: stats.extraCount,
@@ -216,6 +220,7 @@ final class RecordingViewModel {
         guard apply(.startRequested) else { return }
         let sessionID = UUID()
         self.sessionID = sessionID
+        self.sessionCreatedAt = Date()
         hasLeft = false
         pendingCompletion = nil
         resetSessionData()
@@ -357,6 +362,7 @@ final class RecordingViewModel {
     /// 타이머·권한 요청·녹음 장치를 정리하고 세션을 무효화합니다.
     private func tearDownSession() {
         sessionID = nil
+        sessionCreatedAt = nil
         stopTicker()
         permissionTask?.cancel()
         permissionTask = nil

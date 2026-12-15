@@ -24,7 +24,7 @@ final class ScoreTrendViewModel {
     /// 외부에서 데이터가 변경되었을 때 호출하여 차트 데이터를 갱신합니다.
     func updateData(_ summaries: [FeedbackSummary]) {
         self.allFeedbackSummaries = summaries
-        self.chartData = summaries.reversed().enumerated().map { (index, feedback) in
+        self.chartData = summaries.sorted(by: FeedbackSummary.chronological).enumerated().map { (index, feedback) in
             ScoreTrendDataPoint(
                 session: index + 1,
                 score: Int(feedback.accuracy * 100)

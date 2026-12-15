@@ -76,8 +76,13 @@ protocol ScriptManagementServiceProtocol: HomeScriptServicing {
     func fetchFeedbackSnapshot(scriptId: Int64, summaryId: Int64?) async throws -> FeedbackSnapshot
 
     // MARK: - Feedback Create
+    /// 재시도·재적용은 UUID와 시작 시각, 문장 배열 및 상세를 그대로 전달합니다.
+    /// 같은 UUID의 내용이 다르면 기존 회차를 덮지 않고 오류를 반환합니다.
     func createFeedbackSummary(
         scriptId: Int64,
+        sessionID: String,
+        createdAt: Date,
+        sentences: [String],
         accuracy: Double,
         missingWordCount: Int,
         addedWordCount: Int,
